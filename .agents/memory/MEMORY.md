@@ -1,1 +1,2 @@
 - [Streamlit-Replit incompatibility](streamlit-replit-ws.md) — Streamlit's WebSocket doesn't work through Replit's HTTP/2 external proxy; use FastAPI + Plotly instead.
+- [rasad mobile API parsing](rasad-mobile-api-parsing.md) — Plotly table JSON is column-major; chart JSON has price at data[0], avg at data[1], volume bar at data[2].

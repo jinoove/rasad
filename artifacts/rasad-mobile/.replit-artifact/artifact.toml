@@ -1,0 +1,23 @@
+kind = "mobile"
+previewPath = "/rasad-mobile/"
+title = "rasad | رصد — Mobile"
+version = "1.0.0"
+id = "artifacts/rasad-mobile"
+router = "expo-domain"
+
+[[services]]
+name = "expo"
+ensurePreviewReachable = "/status"
+paths = [ "/rasad-mobile/" ]
+localPort = 25812
+
+[services.development]
+run = "pnpm --filter @workspace/rasad-mobile run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/rasad-mobile", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/rasad-mobile", "run", "serve" ]
+
+[services.env]
+PORT = "25812"
+BASE_PATH = "/rasad-mobile/"
