@@ -24,6 +24,9 @@ import uvicorn
 
 app = FastAPI(title="Tadawul Momentum Terminal")
 
+# Serve local static files (plotly.min.js, etc.)
+app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
+
 # ─── قائمة الأسهم ───────────────────────────────────────────────────────────
 SAUDI_TICKERS_RAW = [
     "2222", "1120", "1180", "1150", "7010", "2010", "1211", "1010",
@@ -463,12 +466,10 @@ def render_page(page: str = "momentum") -> str:
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>Tadawul Momentum Terminal</title>
-  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com"/>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+  <script src="/static/plotly.min.js"></script>
   <style>
     *{{box-sizing:border-box;margin:0;padding:0}}
-    html,body{{height:100%;font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;
+    html,body{{height:100%;font-family:'Segoe UI',Tahoma,Arial,system-ui,sans-serif;
       background:{THEME["bg"]};color:{THEME["text"]};direction:rtl}}
     ::-webkit-scrollbar{{width:6px;height:6px}}
     ::-webkit-scrollbar-track{{background:{THEME["sidebar"]}}}
