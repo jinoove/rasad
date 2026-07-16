@@ -1,6 +1,6 @@
 """
-Tadawul Momentum Terminal — FastAPI Edition
-محطة زخم تداول — يعمل عبر HTTP مباشرة (FastAPI + Plotly)
+rasad | رصد — محطة تداول السوق المالية السعودية
+FastAPI + Plotly.js
 """
 
 import os
@@ -15,14 +15,14 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-app = FastAPI(title="Tadawul Momentum Terminal")
+app = FastAPI(title="rasad | رصد")
 app.mount(
     "/static",
     StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")),
     name="static",
 )
 
-# ─── قائمة الأسهم (من المصدر الأصلي) ────────────────────────────────────────
+# ─── قائمة الأسهم ─────────────────────────────────────────────────────────────
 SAUDI_TICKERS_RAW = [
     "1120", "1150", "1180", "2222", "1155", "2010", "7010", "1060", "2310", "1182",
     "7020", "4030", "4190", "2120", "4260", "2050", "2280", "1810", "4003", "4013",
@@ -85,20 +85,20 @@ COMPANY_NAMES = {
     "4040.SR": "أسواق العثيم",
 }
 
-# ─── ألوان الثيم ──────────────────────────────────────────────────────────────
-BG       = "#0B0C10"
-SIDEBAR  = "#111217"
-CARD     = "#13141A"
-BORDER   = "#1F2026"
-GOLD     = "#C5A880"
-TEXT     = "#E2E8F0"
-GREEN    = "#81C784"
-RED      = "#E57373"
-BLUE     = "#4FC3F7"
-MUTED    = "#94A3B8"
-VOL_BLUE = "#19455E"
+# ─── بالة الألوان — financial terminal palette ─────────────────────────────────
+BG       = "#0A0B0E"   # خلفية رئيسية
+SIDEBAR  = "#0E1014"   # خلفية الشريط الجانبي
+CARD     = "#121519"   # بطاقات البيانات
+BORDER   = "#1B2028"   # الحدود
+GOLD     = "#C9A84C"   # العلامة التجارية فقط (الشعار، العناوين)
+TEXT     = "#C8D3DE"   # النص المحايد
+GREEN    = "#22C55E"   # ارتفاع / موجب
+RED      = "#EF4444"   # انخفاض / سالب
+BLUE     = "#3B9EDE"   # بيانات الحجم
+MUTED    = "#566370"   # تسميات ثانوية
+VOL_BLUE = "#193859"   # أشرطة حجم التداول في الرسم البياني
 
-# ─── كاش بسيط ────────────────────────────────────────────────────────────────
+# ─── كاش بسيط ─────────────────────────────────────────────────────────────────
 _cache: dict = {}
 
 
@@ -115,10 +115,6 @@ def set_cached(key: str, data):
 
 # ─── جلب البيانات ─────────────────────────────────────────────────────────────
 def fetch_data(start_date, end_date) -> pd.DataFrame:
-    """
-    start_date, end_date: date objects or YYYY-MM-DD strings.
-    Always fetches 45 extra days before start for smooth averages (as in original).
-    """
     if isinstance(start_date, str):
         start_date = pd.to_datetime(start_date).date()
     if isinstance(end_date, str):
@@ -129,14 +125,11 @@ def fetch_data(start_date, end_date) -> pd.DataFrame:
     if cached is not None:
         return cached
 
-    fetch_start = start_date - timedelta(days=45)
-    fetch_end   = end_date   + timedelta(days=1)
-
     try:
         data = yf.download(
             TICKERS,
-            start=str(fetch_start),
-            end=str(fetch_end),
+            start=str(start_date - timedelta(days=45)),
+            end=str(end_date + timedelta(days=1)),
             group_by="ticker",
             auto_adjust=True,
             threads=True,
@@ -150,10 +143,8 @@ def fetch_data(start_date, end_date) -> pd.DataFrame:
 
 
 def get_trading_days(raw: pd.DataFrame, start_date, end_date) -> list:
-    """Return sorted trading day strings within [start_date, end_date]."""
     mask = (raw.index >= pd.to_datetime(start_date)) & (raw.index <= pd.to_datetime(end_date))
-    days = raw.index[mask].strftime("%Y-%m-%d").unique().tolist()
-    return sorted(days)
+    return sorted(raw.index[mask].strftime("%Y-%m-%d").unique().tolist())
 
 
 def get_ticker_levels(raw: pd.DataFrame):
@@ -164,7 +155,7 @@ def get_ticker_levels(raw: pd.DataFrame):
     return []
 
 
-# ─── الصفحات ─────────────────────────────────────────────────────────────────
+# ─── الصفحات ──────────────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
 async def index():
     return HTMLResponse(content=render_shell(page="momentum"))
@@ -175,7 +166,7 @@ async def technical_page():
     return HTMLResponse(content=render_shell(page="technical"))
 
 
-# ─── API: رصد الزخم ──────────────────────────────────────────────────────────
+# ─── API: رصد الزخم ───────────────────────────────────────────────────────────
 @app.get("/api/momentum")
 async def api_momentum(
     start: str = Query(default=None),
@@ -185,7 +176,6 @@ async def api_momentum(
     start = start or str(today - timedelta(days=10))
     end   = end   or str(today)
 
-    # التحقق من صحة التواريخ
     try:
         s = pd.to_datetime(start).date()
         e = pd.to_datetime(end).date()
@@ -209,14 +199,13 @@ async def api_momentum(
     if not target_days:
         return JSONResponse({"error": "لا توجد أيام تداول فعلية في النطاق المحدد"})
 
-    # ─── حساب التكرار العالمي عبر جميع الأيام ────────────────────────────────
+    # حساب التكرار العالمي لترتيب ألوان الصفوف
     global_gainer_counts: dict = {}
     global_volume_counts: dict = {}
 
     for day_str in target_days:
         current_day = pd.to_datetime(day_str)
-        day_gainers = []
-        day_vols = []
+        day_gainers, day_vols = [], []
         for ticker in TICKERS:
             try:
                 if ticker not in lvl0:
@@ -230,22 +219,17 @@ async def api_momentum(
                     continue
                 idx = t_data.index.get_loc(current_day)
                 pct = ((close - t_data.iloc[idx - 1]["Close"]) / t_data.iloc[idx - 1]["Close"]) * 100 if idx > 0 else 0.0
-                ticker_clean = ticker.replace(".SR", "")
-                day_gainers.append((ticker_clean, pct))
-                day_vols.append((ticker_clean, float(vol)))
+                tc = ticker.replace(".SR", "")
+                day_gainers.append((tc, pct))
+                day_vols.append((tc, float(vol)))
             except Exception:
                 continue
 
-        valid_gainers = [(t, p) for t, p in day_gainers if p > 0]
-        top_gainers_clean = [t for t, _ in sorted(valid_gainers, key=lambda x: x[1], reverse=True)[:10]]
-        top_vols_clean    = [t for t, _ in sorted(day_vols,     key=lambda x: x[1], reverse=True)[:10]]
-
-        for g in top_gainers_clean:
+        for g in [t for t, _ in sorted([(t, p) for t, p in day_gainers if p > 0], key=lambda x: x[1], reverse=True)[:10]]:
             global_gainer_counts[g] = global_gainer_counts.get(g, 0) + 1
-        for v in top_vols_clean:
+        for v in [t for t, _ in sorted(day_vols, key=lambda x: x[1], reverse=True)[:10]]:
             global_volume_counts[v] = global_volume_counts.get(v, 0) + 1
 
-    # ─── بناء بيانات كل يوم ──────────────────────────────────────────────────
     days_output = []
 
     for day_str in sorted(target_days, reverse=True):
@@ -266,14 +250,13 @@ async def api_momentum(
                 idx = t_data.index.get_loc(current_day)
                 pct = np.round(((close - t_data.iloc[idx - 1]["Close"]) / t_data.iloc[idx - 1]["Close"]) * 100, 2) if idx > 0 else 0.0
                 momentum = np.round(pct * np.log1p(vol), 2) if pct > 0 else 0.0
-                ticker_clean = ticker.replace(".SR", "")
-                company_name = COMPANY_NAMES.get(ticker, f"شركة {ticker_clean}")
+                tc = ticker.replace(".SR", "")
                 day_data.append({
-                    "ticker":  ticker_clean,
-                    "company": company_name,
-                    "close":   np.round(float(close), 2),
-                    "pct":     pct,
-                    "vol":     int(vol),
+                    "ticker":   tc,
+                    "company":  COMPANY_NAMES.get(ticker, f"شركة {tc}"),
+                    "close":    np.round(float(close), 2),
+                    "pct":      pct,
+                    "vol":      int(vol),
                     "momentum": momentum,
                 })
             except Exception:
@@ -284,78 +267,63 @@ async def api_momentum(
             continue
 
         df = pd.DataFrame(day_data)
-        top_gainers_df = df[df["pct"] > 0].sort_values("pct", ascending=False).head(10).copy()
-        top_volume_df  = df.sort_values("vol", ascending=False).head(10).copy()
+        top_gainers_df  = df[df["pct"] > 0].sort_values("pct", ascending=False).head(10).copy()
+        top_volume_df   = df.sort_values("vol", ascending=False).head(10).copy()
         top_momentum_df = df.sort_values("momentum", ascending=False).head(10).copy()
 
-        overlap = set(top_gainers_df["ticker"]) & set(top_volume_df["ticker"])
+        overlap      = set(top_gainers_df["ticker"]) & set(top_volume_df["ticker"])
         gainer_count = int((df["pct"] > 0).sum())
+        loser_count  = int((df["pct"] < 0).sum())
         total_vol_m  = round(df["vol"].sum() / 1_000_000, 2)
         hero_row     = df.sort_values("momentum", ascending=False).iloc[0] if not df.empty else None
         hero_name    = hero_row["company"] if hero_row is not None else "غير متوفر"
+        avg_pct      = round(float(df["pct"].mean()), 2)
 
         days_output.append({
             "date": day_str,
             "empty": False,
             "kpi": {
                 "gainer_count": gainer_count,
-                "total_vol_m":  total_vol_m,
+                "loser_count":  loser_count,
+                "total_vol_m":  f"{total_vol_m:,.2f}",
                 "hero_name":    hero_name,
+                "avg_pct":      f"{avg_pct:+.2f}",
             },
-            "gainers_table": _build_gainers_table(top_gainers_df, overlap, global_gainer_counts),
-            "volume_table":  _build_volume_table(top_volume_df, overlap, global_volume_counts),
+            "gainers_table":  _build_gainers_table(top_gainers_df, overlap, global_gainer_counts),
+            "volume_table":   _build_volume_table(top_volume_df, overlap, global_volume_counts),
             "momentum_table": _build_momentum_table(top_momentum_df, overlap, global_gainer_counts),
         })
 
     return JSONResponse({"days": days_output})
 
 
-def _row_color_gainer(ticker_clean: str, in_overlap: bool, counts: dict) -> str:
+# ─── ألوان صفوف الجداول ───────────────────────────────────────────────────────
+def _bg_gainer(tc: str, in_overlap: bool, counts: dict) -> str:
     if in_overlap:
-        return "#A38450"  # gold
-    count = counts.get(ticker_clean, 0)
-    if count >= 3:
-        return "#0E291C"
-    elif count == 2:
-        return "#173B29"
-    else:
-        return "#1E4631"
+        return "#2A1F00"
+    n = counts.get(tc, 0)
+    return "#0B2110" if n >= 3 else "#0F2C17" if n == 2 else "#14381E"
 
 
-def _row_text_gainer(ticker_clean: str, in_overlap: bool, counts: dict) -> str:
+def _tx_gainer(tc: str, in_overlap: bool, counts: dict) -> str:
     if in_overlap:
-        return "#000000"
-    count = counts.get(ticker_clean, 0)
-    if count >= 3:
-        return "#81C784"
-    elif count == 2:
-        return "#A5D6A7"
-    else:
-        return "#C8E6C9"
+        return GOLD
+    n = counts.get(tc, 0)
+    return GREEN if n >= 3 else "#4ADE80" if n == 2 else "#86EFAC"
 
 
-def _row_color_volume(ticker_clean: str, in_overlap: bool, counts: dict) -> str:
+def _bg_volume(tc: str, in_overlap: bool, counts: dict) -> str:
     if in_overlap:
-        return "#A38450"
-    count = counts.get(ticker_clean, 0)
-    if count >= 3:
-        return "#0B2230"
-    elif count == 2:
-        return "#113449"
-    else:
-        return "#19455E"
+        return "#2A1F00"
+    n = counts.get(tc, 0)
+    return "#0A1E2E" if n >= 3 else "#0E2740" if n == 2 else "#132F4C"
 
 
-def _row_text_volume(ticker_clean: str, in_overlap: bool, counts: dict) -> str:
+def _tx_volume(tc: str, in_overlap: bool, counts: dict) -> str:
     if in_overlap:
-        return "#000000"
-    count = counts.get(ticker_clean, 0)
-    if count >= 3:
-        return "#4FC3F7"
-    elif count == 2:
-        return "#81D4FA"
-    else:
-        return "#B3E5FC"
+        return GOLD
+    n = counts.get(tc, 0)
+    return BLUE if n >= 3 else "#60B8F0" if n == 2 else "#93CCFF"
 
 
 def _plotly_table_json(headers, columns, bg_cols, text_cols, height=320) -> str:
@@ -363,18 +331,18 @@ def _plotly_table_json(headers, columns, bg_cols, text_cols, height=320) -> str:
         header=dict(
             values=headers,
             fill_color=SIDEBAR,
-            font=dict(color=GOLD, size=12, family="Inter, Tahoma, Arial"),
+            font=dict(color=GOLD, size=11, family="Tahoma, Arial, sans-serif"),
             align="center",
             line_color=BORDER,
-            height=30,
+            height=27,
         ),
         cells=dict(
             values=columns,
             fill_color=bg_cols,
-            font=dict(color=text_cols, size=12, family="Inter, Tahoma, Arial"),
+            font=dict(color=text_cols, size=11, family="Tahoma, Arial, sans-serif"),
             align="center",
             line_color=BORDER,
-            height=28,
+            height=25,
         ),
     )])
     fig.update_layout(
@@ -390,20 +358,19 @@ def _build_gainers_table(df: pd.DataFrame, overlap: set, counts: dict) -> str:
     if df.empty:
         return ""
     n = len(df)
-    bg_colors  = [[_row_color_gainer(r["ticker"], r["ticker"] in overlap, counts) for _, r in df.iterrows()]] * 4
-    txt_colors = [[_row_text_gainer(r["ticker"], r["ticker"] in overlap, counts) for _, r in df.iterrows()]] * 4
-
+    rows = list(df.iterrows())
+    bg  = [[_bg_gainer(r["ticker"], r["ticker"] in overlap, counts) for _, r in rows]] * 4
+    txt = [[_tx_gainer(r["ticker"], r["ticker"] in overlap, counts) for _, r in rows]] * 4
     return _plotly_table_json(
-        headers=["رمز السهم", "الشركة", "سعر الإغلاق", "نسبة التغير %"],
+        headers=["الرمز", "الشركة", "الإغلاق (ر.س)", "التغير %"],
         columns=[
             df["ticker"].tolist(),
             df["company"].tolist(),
-            [f"{v:.2f}" for v in df["close"]],
+            [f"{v:,.2f}" for v in df["close"]],
             [f"{v:+.2f}%" for v in df["pct"]],
         ],
-        bg_cols=bg_colors,
-        text_cols=txt_colors,
-        height=max(280, n * 30 + 50),
+        bg_cols=bg, text_cols=txt,
+        height=max(270, n * 27 + 42),
     )
 
 
@@ -411,20 +378,19 @@ def _build_volume_table(df: pd.DataFrame, overlap: set, counts: dict) -> str:
     if df.empty:
         return ""
     n = len(df)
-    bg_colors  = [[_row_color_volume(r["ticker"], r["ticker"] in overlap, counts) for _, r in df.iterrows()]] * 4
-    txt_colors = [[_row_text_volume(r["ticker"], r["ticker"] in overlap, counts) for _, r in df.iterrows()]] * 4
-
+    rows = list(df.iterrows())
+    bg  = [[_bg_volume(r["ticker"], r["ticker"] in overlap, counts) for _, r in rows]] * 4
+    txt = [[_tx_volume(r["ticker"], r["ticker"] in overlap, counts) for _, r in rows]] * 4
     return _plotly_table_json(
-        headers=["رمز السهم", "الشركة", "سعر الإغلاق", "الحجم (الكمية)"],
+        headers=["الرمز", "الشركة", "الإغلاق (ر.س)", "الحجم (سهم)"],
         columns=[
             df["ticker"].tolist(),
             df["company"].tolist(),
-            [f"{v:.2f}" for v in df["close"]],
+            [f"{v:,.2f}" for v in df["close"]],
             [f"{int(v):,}" for v in df["vol"]],
         ],
-        bg_cols=bg_colors,
-        text_cols=txt_colors,
-        height=max(280, n * 30 + 50),
+        bg_cols=bg, text_cols=txt,
+        height=max(270, n * 27 + 42),
     )
 
 
@@ -432,35 +398,34 @@ def _build_momentum_table(df: pd.DataFrame, overlap: set, counts: dict) -> str:
     if df.empty:
         return ""
     n = len(df)
-    bg_colors  = [[_row_color_gainer(r["ticker"], r["ticker"] in overlap, counts) for _, r in df.iterrows()]] * 6
-    txt_colors = [[_row_text_gainer(r["ticker"], r["ticker"] in overlap, counts) for _, r in df.iterrows()]] * 6
-
+    rows = list(df.iterrows())
+    bg  = [[_bg_gainer(r["ticker"], r["ticker"] in overlap, counts) for _, r in rows]] * 6
+    txt = [[_tx_gainer(r["ticker"], r["ticker"] in overlap, counts) for _, r in rows]] * 6
     return _plotly_table_json(
-        headers=["رمز السهم", "الشركة", "سعر الإغلاق", "نسبة التغير %", "الحجم", "مؤشر الزخم"],
+        headers=["الرمز", "الشركة", "الإغلاق (ر.س)", "التغير %", "الحجم (سهم)", "مؤشر الزخم"],
         columns=[
             df["ticker"].tolist(),
             df["company"].tolist(),
-            [f"{v:.2f}" for v in df["close"]],
+            [f"{v:,.2f}" for v in df["close"]],
             [f"{v:+.2f}%" for v in df["pct"]],
             [f"{int(v):,}" for v in df["vol"]],
-            [f"{v:.2f}" for v in df["momentum"]],
+            [f"{v:,.2f}" for v in df["momentum"]],
         ],
-        bg_cols=bg_colors,
-        text_cols=txt_colors,
-        height=max(280, n * 30 + 50),
+        bg_cols=bg, text_cols=txt,
+        height=max(270, n * 27 + 42),
     )
 
 
-# ─── API: التحليل الفني للشركات ──────────────────────────────────────────────
+# ─── API: التحليل الفني ────────────────────────────────────────────────────────
 @app.get("/api/technical")
 async def api_technical(
     ticker: str = Query(default="2222.SR"),
     period: int = Query(default=7),
     end:    str = Query(default=None),
 ):
-    today = datetime.now().date()
-    end_date = pd.to_datetime(end).date() if end else today
-    start_date = end_date - timedelta(days=45)  # نطاق خلفي 45 يوم
+    today      = datetime.now().date()
+    end_date   = pd.to_datetime(end).date() if end else today
+    start_date = end_date - timedelta(days=45)
 
     raw = fetch_data(start_date, end_date)
     if raw.empty:
@@ -470,9 +435,7 @@ async def api_technical(
     if ticker not in lvl0:
         return JSONResponse({"error": f"رمز السهم {ticker} غير متوفر في قاعدة البيانات"})
 
-    stock_df = raw[ticker].dropna(subset=["Close", "Volume"]).copy()
-
-    # فلترة بحسب الفترة المحددة (lookback_days)
+    stock_df       = raw[ticker].dropna(subset=["Close", "Volume"]).copy()
     stock_filtered = stock_df[stock_df.index <= pd.to_datetime(end_date)].tail(period).copy()
 
     if stock_filtered.empty:
@@ -480,120 +443,115 @@ async def api_technical(
 
     company_name = COMPANY_NAMES.get(ticker, f"شركة {ticker.replace('.SR', '')}")
 
-    # ─── حساب KPIs ────────────────────────────────────────────────────────────
+    # ─── KPIs ─────────────────────────────────────────────────────────────────
     avg_price  = np.round(stock_filtered["Close"].mean(), 2)
-    avg_volume = np.round(stock_filtered["Volume"].mean(), 2)
-
     first_price = float(stock_filtered["Close"].iloc[0])
     last_price  = float(stock_filtered["Close"].iloc[-1])
     price_change_val = np.round(last_price - first_price, 2)
     price_change_pct = np.round(((last_price - first_price) / first_price) * 100, 2) if first_price else 0
 
-    total_volume    = int(stock_filtered["Volume"].sum())
-    liquidity_est   = float(np.round((stock_filtered["Close"] * stock_filtered["Volume"]).sum(), 2))
-    liquidity_m     = round(liquidity_est / 1_000_000, 2)
+    total_volume       = int(stock_filtered["Volume"].sum())
+    liquidity_est      = float(np.round((stock_filtered["Close"] * stock_filtered["Volume"]).sum(), 2))
+    liquidity_m        = round(liquidity_est / 1_000_000, 2)
+    trading_days_count = len(stock_filtered)
+    # متوسط كمية الصفقة = إجمالي الحجم ÷ عدد أيام التداول في الفترة
+    avg_deal_size      = int(total_volume / trading_days_count) if trading_days_count > 0 else 0
 
     change_color = GREEN if price_change_val >= 0 else RED
     change_sign  = "+" if price_change_val >= 0 else ""
 
-    # ─── الرسم البياني ثنائي المحور ─────────────────────────────────────────
-    fig = make_subplots(specs=[[{"secondary_y": True}]])
-
+    # ─── الرسم البياني ────────────────────────────────────────────────────────
+    fig   = make_subplots(specs=[[{"secondary_y": True}]])
     dates = stock_filtered.index.strftime("%Y-%m-%d").tolist()
 
     fig.add_trace(go.Scatter(
         x=dates, y=stock_filtered["Close"].tolist(),
-        name="السعر اليومي (ريال)",
-        line=dict(color=GOLD, width=3),
+        name="السعر اليومي (ر.س)",
+        line=dict(color=GOLD, width=2.5),
     ), secondary_y=False)
 
     fig.add_trace(go.Scatter(
-        x=dates, y=[avg_price] * len(stock_filtered),
-        name="متوسط السعر بالفترة",
-        line=dict(color=TEXT, width=1.5, dash="dash"),
+        x=dates, y=[float(avg_price)] * len(stock_filtered),
+        name="متوسط السعر",
+        line=dict(color=MUTED, width=1.5, dash="dash"),
     ), secondary_y=False)
 
     fig.add_trace(go.Bar(
         x=dates, y=stock_filtered["Volume"].tolist(),
         name="حجم التداول",
         marker_color=VOL_BLUE,
-        opacity=0.6,
+        opacity=0.65,
     ), secondary_y=True)
 
-    period_labels = {1: "يوم", 2: "يومين", 3: "ثلاث أيام", 7: "أسبوع", 14: "أسبوعين", 30: "شهر"}
-    period_label = period_labels.get(period, f"{period} أيام")
-
+    period_labels = {1: "يوم", 2: "يومان", 3: "3 أيام", 7: "أسبوع", 14: "أسبوعان", 30: "شهر"}
     fig.update_layout(
-        title_text=f"حركة السعر التاريخية مقابل أحجام التداول ({period_label})",
-        title_font=dict(color=TEXT, size=14, family="Inter, Tahoma, Arial"),
+        title_text=f"حركة السعر مقابل أحجام التداول — {period_labels.get(period, str(period) + ' أيام')}",
+        title_font=dict(color=MUTED, size=12, family="Tahoma, Arial"),
         template="plotly_dark",
         paper_bgcolor=CARD,
         plot_bgcolor=CARD,
-        font=dict(color=TEXT, family="Inter, Tahoma, Arial"),
+        font=dict(color=TEXT, family="Tahoma, Arial"),
         legend=dict(
             orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1,
-            bgcolor=SIDEBAR, bordercolor=BORDER, font=dict(size=11, color=MUTED),
+            bgcolor="rgba(0,0,0,0)", bordercolor=BORDER,
+            font=dict(size=11, color=MUTED),
         ),
-        margin=dict(l=20, r=20, t=50, b=20),
-        height=450,
+        margin=dict(l=20, r=20, t=42, b=20),
+        height=430,
     )
-    fig.update_xaxes(
-        title_text="التاريخ", showgrid=False,
-        tickfont=dict(color=MUTED), title_font=dict(color=MUTED),
-    )
-    fig.update_yaxes(
-        title_text="سعر السهم (ريال)", secondary_y=False,
-        showgrid=True, gridcolor=BORDER,
-        tickfont=dict(color=MUTED), title_font=dict(color=MUTED),
-    )
-    fig.update_yaxes(
-        title_text="الحجم (الكمية)", secondary_y=True,
-        showgrid=False,
-        tickfont=dict(color=MUTED), title_font=dict(color=MUTED),
-    )
+    fig.update_xaxes(showgrid=False, linecolor=BORDER,
+                     tickfont=dict(color=MUTED, size=10), title_font=dict(color=MUTED))
+    fig.update_yaxes(secondary_y=False, showgrid=True, gridcolor=BORDER, linecolor=BORDER,
+                     tickfont=dict(color=MUTED, size=10), title_font=dict(color=MUTED))
+    fig.update_yaxes(secondary_y=True, showgrid=False,
+                     tickfont=dict(color=MUTED, size=10), title_font=dict(color=MUTED))
 
-    # ─── بيانات الورقة المالية ───────────────────────────────────────────────
+    # ─── بيانات الورقة المالية ────────────────────────────────────────────────
     latest_row = stock_filtered.iloc[-1]
-    open_price  = np.round(float(latest_row["Open"]),  2) if "Open"  in latest_row else "—"
-    high_price  = np.round(float(latest_row["High"]),  2) if "High"  in latest_row else "—"
-    low_price   = np.round(float(latest_row["Low"]),   2) if "Low"   in latest_row else "—"
-    close_price = np.round(float(latest_row["Close"]), 2)
 
-    prev_close = "غير متوفر"
+    def _safe(col):
+        v = latest_row.get(col)
+        return np.round(float(v), 2) if v is not None and not pd.isna(v) else None
+
+    def fmt(v):
+        return f"{v:,.2f}" if v is not None else "—"
+
+    prev_close = None
     if len(stock_df) > len(stock_filtered):
         try:
-            prev_idx = stock_df.index.get_loc(stock_filtered.index[0]) - 1
-            if prev_idx >= 0:
-                prev_close = str(np.round(float(stock_df["Close"].iloc[prev_idx]), 2))
+            pi = stock_df.index.get_loc(stock_filtered.index[0]) - 1
+            if pi >= 0:
+                prev_close = np.round(float(stock_df["Close"].iloc[pi]), 2)
         except Exception:
             pass
 
     specs = [
-        {"label": "سعر الافتتاح اليومي",         "value": str(open_price)},
-        {"label": "أعلى سعر مسجل بالفترة",       "value": str(high_price)},
-        {"label": "أدنى سعر مسجل بالفترة",       "value": str(low_price)},
-        {"label": "آخر سعر إغلاق",               "value": str(close_price)},
-        {"label": "الإغلاق السابق للفترة",        "value": prev_close},
+        {"label": "سعر الافتتاح",        "value": fmt(_safe("Open"))},
+        {"label": "أعلى سعر بالفترة",    "value": fmt(_safe("High"))},
+        {"label": "أدنى سعر بالفترة",    "value": fmt(_safe("Low"))},
+        {"label": "آخر سعر إغلاق",       "value": fmt(_safe("Close"))},
+        {"label": "إغلاق ما قبل الفترة", "value": fmt(prev_close)},
     ]
 
     return JSONResponse({
-        "company": company_name,
+        "company":      company_name,
         "ticker_clean": ticker.replace(".SR", ""),
         "kpi": {
-            "price_change_val":  f"{change_sign}{price_change_val}",
-            "price_change_pct":  f"{change_sign}{price_change_pct}%",
+            "price_change_val":  f"{change_sign}{abs(price_change_val):,.2f}",
+            "price_change_pct":  f"{change_sign}{price_change_pct:.2f}%",
             "total_volume":      f"{total_volume:,}",
-            "liquidity_m":       f"{liquidity_m:.2f}",
-            "avg_price":         str(avg_price),
-            "avg_volume":        f"{avg_volume:,.0f}",
+            "avg_deal_size":     f"{avg_deal_size:,}",
+            "liquidity_m":       f"{liquidity_m:,.2f}",
+            "avg_price":         f"{float(avg_price):,.2f}",
             "change_color":      change_color,
+            "trading_days":      trading_days_count,
         },
         "chart": fig.to_json(),
         "specs": specs,
     })
 
 
-# ─── HTML Shell ───────────────────────────────────────────────────────────────
+# ─── HTML Shell ────────────────────────────────────────────────────────────────
 def render_shell(page: str = "momentum") -> str:
     today     = datetime.now().date()
     start_def = str(today - timedelta(days=10))
@@ -604,204 +562,250 @@ def render_shell(page: str = "momentum") -> str:
         for t in TICKERS
     )
 
+    # Palette aliases for JS template (avoid conflict with Python f-string braces)
+    _g  = GOLD
+    _mu = MUTED
+    _gr = GREEN
+    _rd = RED
+    _bl = BLUE
+    _tx = TEXT
+    _bo = BORDER
+
+    momentum_active  = "active" if page == "momentum"  else ""
+    technical_active = "active" if page == "technical" else ""
+
     return f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>Tadawul Momentum Terminal</title>
+  <title>rasad | رصد</title>
   <script src="/static/plotly.min.js"></script>
   <style>
     *, *::before, *::after {{ box-sizing: border-box; margin: 0; padding: 0; }}
     html, body {{
-      height: 100%; font-family: 'Inter', 'Segoe UI', Tahoma, Arial, system-ui, sans-serif;
+      height: 100%;
+      font-family: 'Segoe UI', Tahoma, Arial, system-ui, sans-serif;
       background: {BG}; color: {TEXT}; direction: rtl;
+      font-size: 13px; font-variant-numeric: tabular-nums;
     }}
     ::-webkit-scrollbar {{ width: 5px; height: 5px; }}
     ::-webkit-scrollbar-track {{ background: {SIDEBAR}; }}
-    ::-webkit-scrollbar-thumb {{ background: {BORDER}; border-radius: 3px; }}
+    ::-webkit-scrollbar-thumb {{ background: {BORDER}; border-radius: 2px; }}
 
-    /* Layout */
+    /* ─── Layout ─── */
     .layout {{ display: flex; height: 100vh; overflow: hidden; }}
     .sidebar {{
-      width: 230px; flex-shrink: 0; background: {SIDEBAR};
-      border-left: 1px solid {BORDER}; display: flex; flex-direction: column;
-      overflow-y: auto; padding: 0;
+      width: 215px; flex-shrink: 0; background: {SIDEBAR};
+      border-left: 1px solid {BORDER};
+      display: flex; flex-direction: column; overflow-y: auto;
     }}
-    .main {{ flex: 1; overflow-y: auto; padding: 1.25rem; }}
+    .main {{ flex: 1; overflow-y: auto; padding: 1.2rem 1.5rem; }}
 
-    /* Sidebar header */
-    .logo {{
-      padding: 1.25rem 1rem 1rem; border-bottom: 1px solid {BORDER};
+    /* ─── Sidebar ─── */
+    .logo {{ padding: 1.1rem 1rem 1rem; border-bottom: 1px solid {BORDER}; }}
+    .logo-wordmark {{
+      display: flex; align-items: baseline; gap: .38rem;
+      font-size: 1.1rem; font-weight: 800;
     }}
-    .logo-title {{
-      font-size: 1rem; font-weight: 700; color: {GOLD}; letter-spacing: .03em;
-      line-height: 1.2;
-    }}
-    .logo-sub {{ font-size: .7rem; color: {MUTED}; margin-top: .3rem; }}
+    .logo-en  {{ color: {GOLD}; font-style: italic; letter-spacing: .03em; }}
+    .logo-sep {{ color: {BORDER}; font-weight: 300; }}
+    .logo-ar  {{ color: {TEXT}; font-size: .95rem; font-weight: 700; }}
+    .logo-sub {{ font-size: .61rem; color: {MUTED}; margin-top: .3rem; line-height: 1.5; }}
 
-    /* Nav */
-    .nav-section {{ padding: .75rem 1rem .25rem; font-size: .68rem; color: {MUTED};
-      letter-spacing: .08em; text-transform: uppercase; }}
+    .nav-section {{
+      padding: .85rem 1rem .22rem;
+      font-size: .59rem; color: {MUTED};
+      letter-spacing: .12em; text-transform: uppercase; font-weight: 700;
+    }}
     .nav-item {{
-      display: block; padding: .6rem 1rem; font-size: .85rem; color: {MUTED};
-      cursor: pointer; border-right: 3px solid transparent; transition: all .15s;
-      user-select: none;
+      display: block; padding: .52rem 1rem;
+      font-size: .8rem; color: {MUTED};
+      cursor: pointer; border-right: 2px solid transparent;
+      transition: color .1s, background .1s; user-select: none;
     }}
-    .nav-item:hover {{ color: {TEXT}; background: {CARD}; }}
-    .nav-item.active {{ color: {GOLD}; border-right-color: {GOLD}; background: {CARD}; }}
-
+    .nav-item:hover {{ color: {TEXT}; background: rgba(255,255,255,.025); }}
+    .nav-item.active {{
+      color: {TEXT}; font-weight: 600;
+      border-right-color: {GOLD};
+      background: rgba(201,168,76,.07);
+    }}
     .sidebar-footer {{
-      margin-top: auto; padding: 1rem; border-top: 1px solid {BORDER};
-      font-size: .68rem; color: {MUTED}; line-height: 1.6;
+      margin-top: auto; padding: .85rem 1rem;
+      border-top: 1px solid {BORDER};
+      font-size: .62rem; color: {MUTED}; line-height: 1.85;
     }}
 
-    /* Controls bar */
+    /* ─── Controls ─── */
     .controls {{
-      background: {CARD}; border: 1px solid {BORDER}; border-radius: 6px;
-      padding: .85rem 1rem; margin-bottom: 1rem;
-      display: flex; gap: .75rem; flex-wrap: wrap; align-items: flex-end;
+      background: {CARD}; border: 1px solid {BORDER};
+      padding: .75rem 1rem; margin-bottom: .9rem;
+      display: flex; gap: .6rem; flex-wrap: wrap; align-items: flex-end;
     }}
-    .ctrl-group {{ display: flex; flex-direction: column; gap: .25rem; }}
-    .ctrl-label {{ font-size: .72rem; color: {MUTED}; }}
+    .ctrl-group {{ display: flex; flex-direction: column; gap: .2rem; }}
+    .ctrl-label {{
+      font-size: .6rem; color: {MUTED};
+      letter-spacing: .07em; text-transform: uppercase; font-weight: 600;
+    }}
     .ctrl-input {{
-      background: {SIDEBAR}; border: 1px solid {BORDER}; border-radius: 5px;
-      padding: .4rem .65rem; color: {TEXT}; font-size: .8rem;
-      font-family: inherit; min-width: 120px; outline: none;
+      background: {SIDEBAR}; border: 1px solid {BORDER};
+      padding: .37rem .58rem; color: {TEXT}; font-size: .78rem;
+      font-family: inherit; min-width: 115px; outline: none;
     }}
     .ctrl-input:focus {{ border-color: {GOLD}; }}
     .ctrl-btn {{
-      background: {GOLD}; color: #000; border: none; border-radius: 5px;
-      padding: .45rem 1rem; font-weight: 600; font-size: .8rem;
-      cursor: pointer; font-family: inherit; transition: opacity .15s;
+      background: {GOLD}; color: #000; border: none;
+      padding: .4rem .9rem; font-weight: 700; font-size: .77rem;
+      cursor: pointer; font-family: inherit; transition: opacity .12s;
     }}
-    .ctrl-btn:hover {{ opacity: .85; }}
-    .ctrl-btn:disabled {{ opacity: .45; cursor: not-allowed; }}
-    .toggle-group {{
-      display: flex; gap: .4rem; align-items: center;
-      margin-right: auto; flex-wrap: wrap;
-    }}
-    .toggle-label {{ font-size: .75rem; color: {MUTED}; }}
+    .ctrl-btn:hover {{ opacity: .82; }}
+    .ctrl-btn:disabled {{ opacity: .38; cursor: not-allowed; }}
+    .toggle-group {{ display: flex; gap: .3rem; align-items: center; margin-right: auto; flex-wrap: wrap; }}
+    .toggle-label {{ font-size: .66rem; color: {MUTED}; }}
     .toggle-btn {{
-      background: {SIDEBAR}; border: 1px solid {BORDER}; border-radius: 5px;
-      padding: .35rem .7rem; font-size: .75rem; color: {MUTED};
-      cursor: pointer; transition: all .15s; font-family: inherit;
+      background: {SIDEBAR}; border: 1px solid {BORDER};
+      padding: .28rem .6rem; font-size: .7rem; color: {MUTED};
+      cursor: pointer; transition: all .1s; font-family: inherit;
     }}
-    .toggle-btn.on {{ background: {GOLD}; color: #000; border-color: {GOLD}; font-weight: 600; }}
-
-    /* Error / Info */
-    .error-box {{
-      background: #1a0808; border: 1px solid {RED}; border-radius: 6px;
-      padding: .85rem 1rem; color: {RED}; font-size: .85rem; margin-bottom: 1rem;
-    }}
-    .info-box {{
-      background: {CARD}; border: 1px solid {BORDER}; border-radius: 6px;
-      padding: .85rem 1rem; color: {MUTED}; font-size: .85rem; margin-bottom: 1rem;
+    .toggle-btn.on {{
+      background: rgba(201,168,76,.12); color: {GOLD};
+      border-color: rgba(201,168,76,.4); font-weight: 700;
     }}
 
-    /* Loader */
-    .loader {{
-      display: flex; align-items: center; justify-content: center;
-      min-height: 180px; color: {MUTED}; font-size: .85rem; gap: .6rem;
-    }}
-    .spinner {{
-      width: 18px; height: 18px; border: 2px solid {BORDER};
-      border-top-color: {GOLD}; border-radius: 50%;
-      animation: spin .8s linear infinite; flex-shrink: 0;
-    }}
-    @keyframes spin {{ to {{ transform: rotate(360deg); }} }}
-
-    /* Page visibility */
-    .page {{ display: none; }}
-    .page.active {{ display: block; }}
-
-    /* Page title */
+    /* ─── Page title ─── */
     .page-title {{
-      font-size: 1.05rem; font-weight: 700; color: {GOLD}; margin-bottom: 1.1rem;
-      padding-bottom: .5rem; border-bottom: 1px solid {BORDER};
+      font-size: .88rem; font-weight: 700; color: {TEXT};
+      margin-bottom: .95rem; padding-bottom: .48rem;
+      border-bottom: 1px solid {BORDER};
     }}
-    .page-subtitle {{ font-size: .8rem; color: {MUTED}; margin-top: .25rem; font-weight: 400; }}
+    .page-subtitle {{ font-size: .71rem; color: {MUTED}; font-weight: 400; }}
 
-    /* Day section */
-    .day-section {{ margin-bottom: 2.5rem; }}
+    /* ─── Day section ─── */
+    .day-section {{ margin-bottom: 2.2rem; }}
     .day-heading {{
-      font-size: .95rem; font-weight: 600; color: {GOLD};
-      border-bottom: 2px solid {BORDER}; padding-bottom: .5rem;
-      margin-bottom: 1rem; margin-top: .5rem;
+      font-size: .7rem; font-weight: 700; color: {GOLD};
+      letter-spacing: .1em; text-transform: uppercase;
+      border-bottom: 1px solid {BORDER};
+      padding-bottom: .4rem; margin-bottom: .85rem;
     }}
 
-    /* KPI cards */
-    .kpi-row {{ display: flex; gap: .75rem; margin-bottom: 1rem; flex-wrap: wrap; }}
+    /* ─── KPI cards (momentum) ─── */
+    .kpi-row {{ display: flex; gap: .55rem; margin-bottom: .85rem; flex-wrap: wrap; }}
     .kpi-card {{
-      background: {CARD}; border: 1px solid {BORDER}; border-radius: 6px;
-      padding: .85rem 1rem; flex: 1; min-width: 150px; text-align: center;
+      background: {CARD}; border: 1px solid {BORDER};
+      padding: .68rem .88rem; flex: 1; min-width: 115px;
     }}
-    .kpi-label {{ font-size: .72rem; color: {MUTED}; letter-spacing: .04em; }}
-    .kpi-val {{ font-size: 1.3rem; font-weight: 700; margin-top: .3rem; line-height: 1.1; }}
+    .kpi-label {{
+      font-size: .59rem; color: {MUTED};
+      letter-spacing: .07em; text-transform: uppercase;
+      font-weight: 600; line-height: 1;
+    }}
+    .kpi-val {{
+      font-size: 1.28rem; font-weight: 700;
+      margin-top: .28rem; line-height: 1; letter-spacing: -.01em;
+    }}
+    .kpi-sub {{ font-size: .61rem; color: {MUTED}; margin-top: .18rem; }}
+
+    /* ─── KPI cards (technical) ─── */
+    .tech-kpi-row {{ display: flex; gap: .55rem; margin-bottom: .9rem; flex-wrap: wrap; }}
+    .tech-kpi-card {{
+      background: {CARD}; border: 1px solid {BORDER};
+      padding: .68rem .88rem; flex: 1; min-width: 140px;
+    }}
+    .tech-kpi-label {{
+      font-size: .59rem; color: {MUTED};
+      letter-spacing: .07em; text-transform: uppercase;
+      font-weight: 600; line-height: 1;
+    }}
+    .tech-kpi-val {{
+      font-size: 1.04rem; font-weight: 700;
+      margin-top: .28rem; line-height: 1.22;
+    }}
+    .tech-kpi-sub {{ font-size: .61rem; color: {MUTED}; margin-top: .2rem; }}
+
+    /* ─── Color utilities ─── */
     .clr-green {{ color: {GREEN}; }}
     .clr-red   {{ color: {RED};   }}
     .clr-gold  {{ color: {GOLD};  }}
     .clr-blue  {{ color: {BLUE};  }}
+    .clr-text  {{ color: {TEXT};  }}
 
-    /* Table rows (side-by-side / stacked) */
-    .tables-row {{ display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }}
+    /* ─── Tables ─── */
+    .tables-row {{ display: flex; gap: .85rem; flex-wrap: wrap; margin-bottom: .85rem; }}
     .tables-row.stacked {{ flex-direction: column; }}
-    .table-block {{ flex: 1; min-width: 280px; }}
+    .table-block {{ flex: 1; min-width: 260px; }}
     .table-block-title {{
-      font-size: .8rem; font-weight: 600; margin-bottom: .4rem; padding: .3rem 0;
+      font-size: .63rem; font-weight: 700;
+      letter-spacing: .08em; text-transform: uppercase;
+      margin-bottom: .32rem; padding-bottom: .32rem;
+      border-bottom: 1px solid {BORDER};
     }}
 
-    /* Chart card */
+    /* ─── Chart card ─── */
     .chart-card {{
-      background: {CARD}; border: 1px solid {BORDER}; border-radius: 6px;
-      padding: 1rem; margin-bottom: 1rem;
+      background: {CARD}; border: 1px solid {BORDER};
+      padding: .88rem 1rem; margin-bottom: .88rem;
     }}
     .chart-card-title {{
-      font-size: .8rem; font-weight: 600; color: {GOLD}; margin-bottom: .5rem;
+      font-size: .62rem; font-weight: 700; color: {MUTED};
+      letter-spacing: .08em; text-transform: uppercase; margin-bottom: .5rem;
     }}
 
-    /* Specs table */
-    .specs-table {{
-      width: 100%; border-collapse: collapse; margin-top: .5rem;
-      font-size: .85rem;
-    }}
+    /* ─── Specs table ─── */
+    .specs-table {{ width: 100%; border-collapse: collapse; font-size: .8rem; }}
     .specs-table th, .specs-table td {{
-      border: 1px solid {BORDER}; padding: .55rem .9rem; text-align: right;
+      border: 1px solid {BORDER}; padding: .48rem .82rem; text-align: right;
     }}
-    .specs-table th {{ background: {SIDEBAR}; color: {GOLD}; font-weight: 600; }}
+    .specs-table th {{
+      background: {SIDEBAR}; color: {MUTED};
+      font-weight: 700; font-size: .6rem;
+      letter-spacing: .07em; text-transform: uppercase;
+    }}
     .specs-table td {{ background: {CARD}; color: {TEXT}; }}
+    .specs-table td.num {{ font-weight: 600; }}
 
-    /* Period selector */
-    .period-row {{
-      display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; margin-top: .4rem;
-    }}
+    /* ─── Period selector ─── */
+    .period-row {{ display: flex; gap: .3rem; flex-wrap: wrap; align-items: center; }}
     .period-btn {{
-      background: {SIDEBAR}; border: 1px solid {BORDER}; border-radius: 5px;
-      padding: .35rem .8rem; font-size: .8rem; color: {MUTED};
-      cursor: pointer; transition: all .15s; font-family: inherit;
+      background: {SIDEBAR}; border: 1px solid {BORDER};
+      padding: .28rem .72rem; font-size: .71rem; color: {MUTED};
+      cursor: pointer; transition: all .1s; font-family: inherit;
     }}
-    .period-btn:hover {{ color: {TEXT}; border-color: {MUTED}; }}
-    .period-btn.active {{ background: {GOLD}; color: #000; border-color: {GOLD}; font-weight: 600; }}
-
-    /* Technical KPI section */
-    .tech-kpi-row {{ display: flex; gap: .75rem; margin-bottom: 1.25rem; flex-wrap: wrap; }}
-    .tech-kpi-card {{
-      background: {CARD}; border: 1px solid {BORDER}; border-radius: 6px;
-      padding: .85rem 1rem; flex: 1; min-width: 180px; text-align: center;
-    }}
-    .tech-kpi-label {{ font-size: .72rem; color: {MUTED}; }}
-    .tech-kpi-val {{
-      font-size: 1.15rem; font-weight: 700; margin-top: .35rem;
-      line-height: 1.2; word-break: break-word;
+    .period-btn:hover {{ color: {TEXT}; border-color: #2A3340; }}
+    .period-btn.active {{
+      background: rgba(201,168,76,.12); color: {GOLD};
+      border-color: rgba(201,168,76,.4); font-weight: 700;
     }}
 
-    /* Responsive */
-    @media (max-width: 700px) {{
+    /* ─── Loader / Error / Info ─── */
+    .loader {{
+      display: flex; align-items: center; justify-content: center;
+      min-height: 150px; color: {MUTED}; font-size: .8rem; gap: .5rem;
+    }}
+    .spinner {{
+      width: 15px; height: 15px; border: 2px solid {BORDER};
+      border-top-color: {GOLD}; border-radius: 50%;
+      animation: spin .75s linear infinite; flex-shrink: 0;
+    }}
+    @keyframes spin {{ to {{ transform: rotate(360deg); }} }}
+    .error-box {{
+      background: rgba(239,68,68,.08); border: 1px solid {RED};
+      padding: .7rem 1rem; color: {RED}; font-size: .8rem; margin-bottom: .88rem;
+    }}
+    .info-box {{
+      background: {CARD}; border: 1px solid {BORDER};
+      padding: .7rem 1rem; color: {MUTED}; font-size: .8rem; margin-bottom: .88rem;
+    }}
+
+    /* ─── Page visibility ─── */
+    .page {{ display: none; }}
+    .page.active {{ display: block; }}
+
+    /* ─── Responsive ─── */
+    @media (max-width: 680px) {{
       .sidebar {{ display: none; }}
-      .main {{ padding: .75rem; }}
+      .main {{ padding: .8rem; }}
       .tables-row {{ flex-direction: column; }}
-      .kpi-card, .tech-kpi-card {{ min-width: 120px; padding: .65rem .75rem; }}
-      .kpi-val {{ font-size: 1.1rem; }}
     }}
   </style>
 </head>
@@ -811,60 +815,59 @@ def render_shell(page: str = "momentum") -> str:
   <!-- Sidebar -->
   <div class="sidebar">
     <div class="logo">
-      <div class="logo-title">Tadawul Momentum Terminal</div>
-      <div class="logo-sub">محطة زخم السوق المالية السعودية</div>
+      <div class="logo-wordmark">
+        <span class="logo-en">rasad</span>
+        <span class="logo-sep">|</span>
+        <span class="logo-ar">رصد</span>
+      </div>
+      <div class="logo-sub">محطة رصد السوق المالية السعودية<br>Tadawul Market Intelligence</div>
     </div>
-    <div class="nav-section">أقسام المنصة</div>
-    <div class="nav-item {'active' if page=='momentum' else ''}" id="nav-momentum" onclick="switchPage('momentum')">
-      رصد الزخم اليومي
-    </div>
-    <div class="nav-item {'active' if page=='technical' else ''}" id="nav-technical" onclick="switchPage('technical')">
-      التحليل الفني للشركات
-    </div>
+
+    <div class="nav-section">الأقسام</div>
+    <div class="nav-item {momentum_active}" id="nav-momentum" onclick="switchPage('momentum')">رصد الزخم اليومي</div>
+    <div class="nav-item {technical_active}" id="nav-technical" onclick="switchPage('technical')">التحليل الفني للشركات</div>
+
     <div class="sidebar-footer">
       المصدر: Yahoo Finance<br>
-      آخر تحديث: <span id="last-update">—</span>
+      آخر تحديث: <span id="last-update">—</span><br>
+      rasad | رصد — MVP
     </div>
   </div>
 
-  <!-- Main content -->
+  <!-- Main -->
   <div class="main">
 
-    <!-- ══ صفحة رصد الزخم ══ -->
-    <div class="page {'active' if page=='momentum' else ''}" id="page-momentum">
+    <!-- ══ رصد الزخم ══ -->
+    <div class="page {momentum_active}" id="page-momentum">
       <div class="page-title">
         رصد الزخم اليومي
-        <span class="page-subtitle"> — منصة رصد حركة الزخم وتدفقات السيولة اليومية في السوق المالية السعودية</span>
+        <span class="page-subtitle"> — تدفقات السيولة وزخم الأسهم في السوق المالية السعودية</span>
       </div>
 
-      <!-- Controls -->
       <div class="controls">
         <div class="ctrl-group">
-          <div class="ctrl-label">تاريخ البدء</div>
+          <div class="ctrl-label">من</div>
           <input type="date" class="ctrl-input" id="m-start" value="{start_def}"/>
         </div>
         <div class="ctrl-group">
-          <div class="ctrl-label">تاريخ الانتهاء</div>
+          <div class="ctrl-label">إلى</div>
           <input type="date" class="ctrl-input" id="m-end" value="{end_def}"/>
         </div>
-        <button class="ctrl-btn" id="m-btn" onclick="loadMomentum()">تحديث البيانات</button>
-
+        <button class="ctrl-btn" id="m-btn" onclick="loadMomentum()">تحديث</button>
         <div class="toggle-group">
-          <span class="toggle-label">العرض:</span>
+          <span class="toggle-label">عرض:</span>
           <button class="toggle-btn on" id="tog-alldays" onclick="toggleAllDays(true)">جميع الأيام</button>
           <button class="toggle-btn"    id="tog-oneday"  onclick="toggleAllDays(false)">يوم واحد</button>
-
-          <span class="toggle-label" style="margin-right:.5rem">التخطيط:</span>
-          <button class="toggle-btn on" id="tog-side" onclick="toggleLayout(true)">جنباً إلى جنب</button>
+          <span class="toggle-label" style="margin-right:.4rem">تخطيط:</span>
+          <button class="toggle-btn on" id="tog-side"  onclick="toggleLayout(true)">جانبي</button>
           <button class="toggle-btn"    id="tog-stack" onclick="toggleLayout(false)">مكدّس</button>
         </div>
       </div>
 
-      <!-- Day picker (shown when single-day mode) -->
-      <div id="day-picker-wrap" style="display:none;margin-bottom:1rem;">
-        <div class="ctrl-group" style="display:inline-flex;flex-direction:column;gap:.25rem;">
-          <div class="ctrl-label">اختر يوم التداول</div>
-          <select class="ctrl-input" id="day-picker" onchange="renderDays()" style="min-width:160px;"></select>
+      <div id="day-picker-wrap" style="display:none;margin-bottom:.88rem;">
+        <div class="ctrl-group" style="display:inline-flex;flex-direction:column;gap:.2rem;">
+          <div class="ctrl-label">يوم التداول</div>
+          <select class="ctrl-input" id="day-picker" onchange="renderDays()" style="min-width:145px;"></select>
         </div>
       </div>
 
@@ -872,18 +875,17 @@ def render_shell(page: str = "momentum") -> str:
       <div id="m-content"><div class="loader"><div class="spinner"></div>جاري تحميل بيانات السوق...</div></div>
     </div>
 
-    <!-- ══ صفحة التحليل الفني ══ -->
-    <div class="page {'active' if page=='technical' else ''}" id="page-technical">
+    <!-- ══ التحليل الفني ══ -->
+    <div class="page {technical_active}" id="page-technical">
       <div class="page-title">
         التحليل الفني للشركات
-        <span class="page-subtitle"> — الداشبورد المالي والتحليل التاريخي للشركات المدرجة بسوق تداول</span>
+        <span class="page-subtitle"> — الداشبورد المالي والتحليل التاريخي للشركات المدرجة</span>
       </div>
 
-      <!-- Ticker selector -->
       <div class="controls">
-        <div class="ctrl-group" style="flex:1;min-width:200px;">
-          <div class="ctrl-label">اختر السهم</div>
-          <select class="ctrl-input" id="t-ticker" style="min-width:220px;">{ticker_opts}</select>
+        <div class="ctrl-group" style="flex:1;min-width:180px;">
+          <div class="ctrl-label">السهم</div>
+          <select class="ctrl-input" id="t-ticker" style="min-width:205px;">{ticker_opts}</select>
         </div>
         <div class="ctrl-group">
           <div class="ctrl-label">تاريخ الانتهاء</div>
@@ -892,15 +894,14 @@ def render_shell(page: str = "momentum") -> str:
         <button class="ctrl-btn" id="t-btn" onclick="loadTechnical()">تحليل</button>
       </div>
 
-      <!-- Period selector -->
-      <div class="chart-card" style="padding:.75rem 1rem .85rem;">
-        <div class="ctrl-label" style="margin-bottom:.45rem;">الفترة الزمنية للتحليل التاريخي</div>
+      <div class="chart-card" style="padding:.65rem 1rem .75rem;margin-bottom:.88rem;">
+        <div class="ctrl-label" style="margin-bottom:.35rem;">الفترة الزمنية</div>
         <div class="period-row">
           <button class="period-btn" data-days="1"  onclick="selectPeriod(1)">يوم</button>
-          <button class="period-btn" data-days="2"  onclick="selectPeriod(2)">يومين</button>
-          <button class="period-btn" data-days="3"  onclick="selectPeriod(3)">ثلاث أيام</button>
-          <button class="period-btn active" data-days="7" onclick="selectPeriod(7)">أسبوع</button>
-          <button class="period-btn" data-days="14" onclick="selectPeriod(14)">أسبوعين</button>
+          <button class="period-btn" data-days="2"  onclick="selectPeriod(2)">يومان</button>
+          <button class="period-btn" data-days="3"  onclick="selectPeriod(3)">3 أيام</button>
+          <button class="period-btn active" data-days="7"  onclick="selectPeriod(7)">أسبوع</button>
+          <button class="period-btn" data-days="14" onclick="selectPeriod(14)">أسبوعان</button>
           <button class="period-btn" data-days="30" onclick="selectPeriod(30)">شهر</button>
         </div>
       </div>
@@ -909,247 +910,255 @@ def render_shell(page: str = "momentum") -> str:
       <div id="t-content"><div class="loader"><div class="spinner"></div>جاري التحميل...</div></div>
     </div>
 
-  </div><!-- /main -->
-</div><!-- /layout -->
+  </div>
+</div>
 
 <script>
-// ─── State ───────────────────────────────────────────────────────────────────
-let _momentumDays = [];   // array of day objects from API
-let _allDays      = true; // show all days or single day
-let _sideBySide   = true; // layout mode
-let _techPeriod   = 7;    // selected period for technical page
+// ─── palette ────────────────────────────────────────────────────────────────
+const C = {{
+  gold: '{_g}', muted: '{_mu}', green: '{_gr}',
+  red:  '{_rd}', blue: '{_bl}', text:  '{_tx}', border: '{_bo}'
+}};
 
-// ─── Page navigation ─────────────────────────────────────────────────────────
+// ─── state ──────────────────────────────────────────────────────────────────
+let _days      = [];
+let _allDays   = true;
+let _side      = true;
+let _period    = 7;
+
+// ─── nav ────────────────────────────────────────────────────────────────────
 function switchPage(name) {{
   ['momentum','technical'].forEach(p => {{
     document.getElementById('page-' + p).classList.toggle('active', p === name);
     document.getElementById('nav-' + p).classList.toggle('active', p === name);
   }});
-  if (name === 'momentum' && _momentumDays.length === 0) loadMomentum();
+  if (name === 'momentum' && _days.length === 0) loadMomentum();
   if (name === 'technical') loadTechnical();
   history.replaceState(null, '', name === 'technical' ? '/technical' : '/');
 }}
 
-// ─── Toggle helpers ───────────────────────────────────────────────────────────
+// ─── toggles ────────────────────────────────────────────────────────────────
 function toggleAllDays(val) {{
   _allDays = val;
   document.getElementById('tog-alldays').classList.toggle('on',  val);
-  document.getElementById('tog-oneday').classList.toggle('on',  !val);
+  document.getElementById('tog-oneday').classList.toggle('on', !val);
   document.getElementById('day-picker-wrap').style.display = val ? 'none' : 'block';
   renderDays();
 }}
-
-function toggleLayout(sideBySide) {{
-  _sideBySide = sideBySide;
-  document.getElementById('tog-side').classList.toggle('on',  sideBySide);
-  document.getElementById('tog-stack').classList.toggle('on', !sideBySide);
-  // re-render to apply layout change
+function toggleLayout(s) {{
+  _side = s;
+  document.getElementById('tog-side').classList.toggle('on',  s);
+  document.getElementById('tog-stack').classList.toggle('on', !s);
   renderDays();
 }}
-
-function selectPeriod(days) {{
-  _techPeriod = days;
-  document.querySelectorAll('.period-btn').forEach(b => {{
-    b.classList.toggle('active', parseInt(b.dataset.days) === days);
-  }});
+function selectPeriod(d) {{
+  _period = d;
+  document.querySelectorAll('.period-btn').forEach(b =>
+    b.classList.toggle('active', parseInt(b.dataset.days) === d)
+  );
   loadTechnical();
 }}
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-function setError(divId, msg) {{
-  const el = document.getElementById(divId);
-  if (el) el.innerHTML = '<div class="error-box">' + msg + '</div>';
-}}
-function clearError(divId) {{
-  const el = document.getElementById(divId);
-  if (el) el.innerHTML = '';
-}}
-
-function plotInDiv(divId, figJson) {{
-  const fig = JSON.parse(figJson);
-  Plotly.react(divId, fig.data, fig.layout, {{
-    responsive: true,
-    displaylogo: false,
+// ─── helpers ────────────────────────────────────────────────────────────────
+function setErr(id, m) {{ document.getElementById(id).innerHTML = '<div class="error-box">' + m + '</div>'; }}
+function clrErr(id)    {{ document.getElementById(id).innerHTML = ''; }}
+function esc(s) {{ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }}
+function plot(id, json) {{
+  const f = JSON.parse(json);
+  Plotly.react(id, f.data, f.layout, {{
+    responsive: true, displaylogo: false,
     modeBarButtonsToRemove: ['select2d','lasso2d','autoScale2d','toImage'],
   }});
 }}
 
-function esc(s) {{
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}}
-
-// ─── Momentum ─────────────────────────────────────────────────────────────────
+// ─── momentum ───────────────────────────────────────────────────────────────
 async function loadMomentum() {{
-  const start = document.getElementById('m-start').value;
-  const end   = document.getElementById('m-end').value;
-  const btn   = document.getElementById('m-btn');
+  const s = document.getElementById('m-start').value;
+  const e = document.getElementById('m-end').value;
+  const btn = document.getElementById('m-btn');
   btn.disabled = true; btn.textContent = 'جاري التحميل...';
-  document.getElementById('m-content').innerHTML = '<div class="loader"><div class="spinner"></div>جاري تحميل وتحليل بيانات السوق...</div>';
-  clearError('m-error');
+  document.getElementById('m-content').innerHTML =
+    '<div class="loader"><div class="spinner"></div>جاري تحميل وتحليل بيانات السوق...</div>';
+  clrErr('m-error');
   try {{
-    const resp = await fetch(`${{window.location.origin}}/api/momentum?start=${{start}}&end=${{end}}`);
+    const resp = await fetch(`${{window.location.origin}}/api/momentum?start=${{s}}&end=${{e}}`);
     const data = await resp.json();
-    if (data.error) {{ setError('m-error', data.error); document.getElementById('m-content').innerHTML = ''; return; }}
-    _momentumDays = data.days || [];
-    // populate day picker
-    const picker = document.getElementById('day-picker');
-    picker.innerHTML = _momentumDays.filter(d => !d.empty).map(d =>
-      `<option value="${{d.date}}">${{d.date}}</option>`
-    ).join('');
+    if (data.error) {{ setErr('m-error', data.error); document.getElementById('m-content').innerHTML = ''; return; }}
+    _days = data.days || [];
+    document.getElementById('day-picker').innerHTML = _days
+      .filter(d => !d.empty)
+      .map(d => `<option value="${{d.date}}">${{d.date}}</option>`)
+      .join('');
     renderDays();
     document.getElementById('last-update').textContent = new Date().toLocaleTimeString('ar');
-  }} catch(e) {{
-    setError('m-error', 'خطأ في التحميل: ' + e.message);
+  }} catch(ex) {{
+    setErr('m-error', 'خطأ في الاتصال: ' + ex.message);
     document.getElementById('m-content').innerHTML = '';
   }} finally {{
-    btn.disabled = false; btn.textContent = 'تحديث البيانات';
+    btn.disabled = false; btn.textContent = 'تحديث';
   }}
 }}
 
 function renderDays() {{
   const content = document.getElementById('m-content');
-  if (!_momentumDays.length) return;
-
-  let daysToRender;
-  if (_allDays) {{
-    daysToRender = _momentumDays;
-  }} else {{
-    const picked = document.getElementById('day-picker').value;
-    daysToRender = _momentumDays.filter(d => d.date === picked);
-  }}
+  if (!_days.length) return;
+  const list = _allDays
+    ? _days
+    : _days.filter(d => d.date === document.getElementById('day-picker').value);
 
   let html = '';
-  for (const day of daysToRender) {{
-    html += `<div class="day-section" id="day-${{day.date}}">`;
-    html += `<div class="day-heading">يوم التداول: ${{day.date}}</div>`;
+  for (const day of list) {{
+    html += `<div class="day-section" id="day-${{day.date}}">
+      <div class="day-heading">${{day.date}}</div>`;
+
     if (day.empty) {{
-      html += `<div class="info-box">لا توجد تداولات مسجلة في هذا اليوم</div>`;
-      html += `</div>`;
+      html += `<div class="info-box">لا توجد تداولات مسجلة في هذا اليوم</div></div>`;
       continue;
     }}
+
     const k = day.kpi;
-    html += `
-      <div class="kpi-row">
-        <div class="kpi-card"><div class="kpi-label">الشركات الصاعدة</div><div class="kpi-val clr-green">${{k.gainer_count}}</div></div>
-        <div class="kpi-card"><div class="kpi-label">حجم التداولات الإجمالي للمجموعة</div><div class="kpi-val clr-blue">${{k.total_vol_m}} مليون</div></div>
-        <div class="kpi-card"><div class="kpi-label">السهم الأعلى زخماً</div><div class="kpi-val clr-gold" style="font-size:1rem">${{esc(k.hero_name)}}</div></div>
+    const avgClr = parseFloat(k.avg_pct) >= 0 ? 'clr-green' : 'clr-red';
+
+    html += `<div class="kpi-row">
+      <div class="kpi-card">
+        <div class="kpi-label">الصاعدة</div>
+        <div class="kpi-val clr-green">${{k.gainer_count}}</div>
+        <div class="kpi-sub">شركة</div>
       </div>
-    `;
-    const layout = _sideBySide ? '' : ' stacked';
-    html += `<div class="tables-row${{layout}}">`;
-    html += `
+      <div class="kpi-card">
+        <div class="kpi-label">الهابطة</div>
+        <div class="kpi-val clr-red">${{k.loser_count}}</div>
+        <div class="kpi-sub">شركة</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">متوسط التغير</div>
+        <div class="kpi-val ${{avgClr}}">${{k.avg_pct}}%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">الحجم الإجمالي</div>
+        <div class="kpi-val clr-blue">${{k.total_vol_m}}</div>
+        <div class="kpi-sub">مليون سهم</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">الأعلى زخماً</div>
+        <div class="kpi-val clr-gold" style="font-size:.82rem;margin-top:.3rem;line-height:1.35;">${{esc(k.hero_name)}}</div>
+      </div>
+    </div>`;
+
+    const lyt = _side ? '' : ' stacked';
+    html += `<div class="tables-row${{lyt}}">
       <div class="table-block">
-        <div class="table-block-title clr-green">أعلى 10 أسهم صعوداً</div>
+        <div class="table-block-title clr-green">أعلى 10 صعوداً</div>
         <div id="tbl-g-${{day.date}}"><div class="loader"><div class="spinner"></div></div></div>
       </div>
       <div class="table-block">
-        <div class="table-block-title clr-blue">الأكثر تداولاً من حيث حجم الكمية</div>
+        <div class="table-block-title clr-blue">الأعلى حجماً</div>
         <div id="tbl-v-${{day.date}}"><div class="loader"><div class="spinner"></div></div></div>
       </div>
-    `;
-    html += `</div>`;
-    html += `
-      <div style="margin-top:.25rem">
-        <div class="table-block-title clr-gold">الأسهم الأعلى في مستويات الزخم</div>
-        <div id="tbl-m-${{day.date}}"><div class="loader"><div class="spinner"></div></div></div>
-      </div>
-    `;
-    html += `<hr style="border:none;border-top:1px solid ${{'{BORDER}'}};margin:1.5rem 0;">`;
-    html += `</div>`;
+    </div>
+    <div style="margin-bottom:.85rem;">
+      <div class="table-block-title clr-gold">الأعلى زخماً</div>
+      <div id="tbl-m-${{day.date}}"><div class="loader"><div class="spinner"></div></div></div>
+    </div>
+    <hr style="border:none;border-top:1px solid ${{C.border}};margin:0 0 1.5rem;">
+    </div>`;
   }}
+
   content.innerHTML = html;
 
-  // Now render Plotly tables
   requestAnimationFrame(() => {{
-    for (const day of daysToRender) {{
+    for (const day of list) {{
       if (day.empty) continue;
-      if (day.gainers_table)  plotInDiv(`tbl-g-${{day.date}}`,  day.gainers_table);
-      if (day.volume_table)   plotInDiv(`tbl-v-${{day.date}}`,  day.volume_table);
-      if (day.momentum_table) plotInDiv(`tbl-m-${{day.date}}`,  day.momentum_table);
+      if (day.gainers_table)  plot(`tbl-g-${{day.date}}`, day.gainers_table);
+      if (day.volume_table)   plot(`tbl-v-${{day.date}}`, day.volume_table);
+      if (day.momentum_table) plot(`tbl-m-${{day.date}}`, day.momentum_table);
     }}
   }});
 }}
 
-// ─── Technical ───────────────────────────────────────────────────────────────
+// ─── technical ──────────────────────────────────────────────────────────────
 async function loadTechnical() {{
   const ticker = document.getElementById('t-ticker').value;
   const endVal = document.getElementById('t-end').value;
   const btn    = document.getElementById('t-btn');
   btn.disabled = true; btn.textContent = 'جاري التحليل...';
-  document.getElementById('t-content').innerHTML = '<div class="loader"><div class="spinner"></div>جاري التحميل...</div>';
-  clearError('t-error');
+  document.getElementById('t-content').innerHTML =
+    '<div class="loader"><div class="spinner"></div>جاري تحليل البيانات...</div>';
+  clrErr('t-error');
   try {{
-    const resp = await fetch(`${{window.location.origin}}/api/technical?ticker=${{encodeURIComponent(ticker)}}&period=${{_techPeriod}}&end=${{endVal}}`);
+    const resp = await fetch(
+      `${{window.location.origin}}/api/technical?ticker=${{encodeURIComponent(ticker)}}&period=${{_period}}&end=${{endVal}}`
+    );
     const data = await resp.json();
-    if (data.error) {{ setError('t-error', data.error); document.getElementById('t-content').innerHTML = ''; return; }}
+    if (data.error) {{ setErr('t-error', data.error); document.getElementById('t-content').innerHTML = ''; return; }}
 
     const k = data.kpi;
-    const priceValStyle = `color:${{k.change_color}}`;
 
-    let specsHtml = `<table class="specs-table"><thead><tr><th>المؤشر المالي للورقة المالية</th><th>القيمة بالريال السعودي</th></tr></thead><tbody>`;
-    for (const row of data.specs) {{
-      specsHtml += `<tr><td>${{esc(row.label)}}</td><td>${{esc(row.value)}}</td></tr>`;
-    }}
+    let specsHtml = `<table class="specs-table">
+      <thead><tr><th>المؤشر</th><th>القيمة (ر.س)</th></tr></thead><tbody>`;
+    for (const row of data.specs)
+      specsHtml += `<tr><td>${{esc(row.label)}}</td><td class="num">${{esc(row.value)}}</td></tr>`;
     specsHtml += `</tbody></table>`;
 
-    const html = `
-      <div style="margin-bottom:.75rem;font-size:.95rem;font-weight:600;color:${{'{GOLD}'}}">
-        لوحة تحليل أداء سهم: ${{esc(data.company)}} (${{esc(data.ticker_clean)}})
+    document.getElementById('t-content').innerHTML = `
+      <div style="margin-bottom:.72rem;display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap;">
+        <span style="font-size:.88rem;font-weight:700;color:${{C.gold}};">${{esc(data.company)}}</span>
+        <span style="font-size:.74rem;color:${{C.muted}};">${{esc(data.ticker_clean)}}</span>
+        <span style="font-size:.66rem;color:${{C.muted}};">— ${{k.trading_days}} أيام تداول</span>
       </div>
 
       <div class="tech-kpi-row">
         <div class="tech-kpi-card">
-          <div class="tech-kpi-label">مقدار الارتفاع / الانخفاض</div>
-          <div class="tech-kpi-val" style="${{priceValStyle}}">${{esc(k.price_change_val)}} ريال (${{esc(k.price_change_pct)}})</div>
+          <div class="tech-kpi-label">التغير بالفترة</div>
+          <div class="tech-kpi-val" style="color:${{k.change_color}};">${{esc(k.price_change_val)}} ر.س</div>
+          <div class="tech-kpi-sub">${{esc(k.price_change_pct)}}</div>
         </div>
         <div class="tech-kpi-card">
-          <div class="tech-kpi-label">التداول الإجمالي (الكمية)</div>
-          <div class="tech-kpi-val clr-blue">${{esc(k.total_volume)}} سهم</div>
+          <div class="tech-kpi-label">متوسط السعر</div>
+          <div class="tech-kpi-val" style="color:${{C.text}};">${{esc(k.avg_price)}} ر.س</div>
         </div>
         <div class="tech-kpi-card">
-          <div class="tech-kpi-label">السيولة النقدية المتداولة</div>
-          <div class="tech-kpi-val clr-gold">${{esc(k.liquidity_m)}} مليون ريال</div>
+          <div class="tech-kpi-label">إجمالي الحجم</div>
+          <div class="tech-kpi-val" style="color:${{C.blue}};">${{esc(k.total_volume)}}</div>
+          <div class="tech-kpi-sub">سهم</div>
         </div>
         <div class="tech-kpi-card">
-          <div class="tech-kpi-label">متوسط السعر / الكمية بالفترة</div>
-          <div class="tech-kpi-val" style="font-size:.95rem;color:${{'{TEXT}'}}">
-            سعر: ${{esc(k.avg_price)}} ريال<br>
-            حجم: ${{esc(k.avg_volume)}}
-          </div>
+          <div class="tech-kpi-label">متوسط كمية الصفقة</div>
+          <div class="tech-kpi-val" style="color:${{C.blue}};">${{esc(k.avg_deal_size)}}</div>
+          <div class="tech-kpi-sub">سهم/يوم</div>
+        </div>
+        <div class="tech-kpi-card">
+          <div class="tech-kpi-label">السيولة النقدية</div>
+          <div class="tech-kpi-val" style="color:${{C.gold}};">${{esc(k.liquidity_m)}}</div>
+          <div class="tech-kpi-sub">مليون ر.س</div>
         </div>
       </div>
 
       <div class="chart-card">
-        <div id="t-chart-plot" style="min-height:200px;"><div class="loader"><div class="spinner"></div></div></div>
+        <div id="t-chart-plot" style="min-height:200px;">
+          <div class="loader"><div class="spinner"></div></div>
+        </div>
       </div>
 
       <div class="chart-card">
-        <div class="chart-card-title">بيانات الورقة المالية الحالية</div>
+        <div class="chart-card-title">بيانات الورقة المالية</div>
         ${{specsHtml}}
-      </div>
-    `;
+      </div>`;
 
-    document.getElementById('t-content').innerHTML = html;
-    requestAnimationFrame(() => {{
-      plotInDiv('t-chart-plot', data.chart);
-    }});
+    requestAnimationFrame(() => plot('t-chart-plot', data.chart));
     document.getElementById('last-update').textContent = new Date().toLocaleTimeString('ar');
-  }} catch(e) {{
-    setError('t-error', 'خطأ في التحميل: ' + e.message);
+  }} catch(ex) {{
+    setErr('t-error', 'خطأ في الاتصال: ' + ex.message);
     document.getElementById('t-content').innerHTML = '';
   }} finally {{
     btn.disabled = false; btn.textContent = 'تحليل';
   }}
 }}
 
-// ─── Init ─────────────────────────────────────────────────────────────────────
+// ─── init ────────────────────────────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', () => {{
-  const path = window.location.pathname;
-  if (path.includes('technical')) {{
-    switchPage('technical');
-  }} else {{
-    loadMomentum();
-  }}
+  if (window.location.pathname.includes('technical')) switchPage('technical');
+  else loadMomentum();
 }});
 </script>
 </body>
