@@ -1,0 +1,482 @@
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import numpy as np
+import plotly.graph_objects as fgo
+from plotly.subplots import make_subplots
+from datetime import datetime, timedelta
+
+# 1. إعدادات الصفحة وتهيئة الـ Custom CSS لتصميم احترافي داكن وفخم
+st.set_page_config(page_title="Tadawul Momentum Terminal", layout="wide")
+
+# تصميم مخصص بلغة CSS يعتمد مبدأ البساطة والكفاءة العالية للمنصات المالية
+st.markdown("""
+    <style>
+        /* الخلفية العامة بلون رمادي الفحم الداكن جداً */
+        .stApp {
+            background-color: #0B0C10;
+            color: #E2E8F0;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        }
+        
+        /* تصميم الشريط الجانبي بروح المنصات الاحترافية */
+        [data-testid="stSidebar"] {
+            background-color: #111217 !important;
+            border-right: 1px solid #1F2026;
+        }
+        
+        /* العناوين والخطوط الكلاسيكية */
+        h1 {
+            color: #FFFFFF !important;
+            font-weight: 700 !important;
+            letter-spacing: -0.025em;
+        }
+        h2, h3, h4 {
+            color: #F1F5F9 !important;
+            font-weight: 600 !important;
+        }
+        
+        /* تجميل الجداول والبطاقات برسم حدود دقيقة وبدون حواف دائرية مبالغ فيها */
+        div[data-testid="stBlock"] {
+            border-radius: 4px;
+        }
+        
+        /* إخفاء العناصر غير الضرورية لتبسيط الواجهة */
+        #MainMenu {visibility: hidden;}
+        footer {visibility: hidden;}
+        
+        /* بطاقات الـ KPI الرقمية المخصصة */
+        .kpi-card {
+            background-color: #111217;
+            border: 1px solid #1F2026;
+            padding: 15px;
+            border-radius: 4px;
+            text-align: center;
+        }
+        .kpi-val {
+            font-size: 22px;
+            font-weight: 700;
+            color: #FFFFFF;
+            margin-top: 5px;
+        }
+        .kpi-label {
+            font-size: 13px;
+            color: #94A3B8;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+    </style>
+""", unsafe_allow_html=True)
+
+# 2. القائمة الجانبية للتنقل بين الصفحات بشكل مستقل
+st.sidebar.markdown("<h3 style='color: #FFFFFF;'>أقسام المنصة</h3>", unsafe_allow_html=True)
+page = st.sidebar.radio(
+    "اختر الشاشة المطلوبة للعمل:",
+    ["رصد الزخم اليومي", "التحليل الفني للشركات"]
+)
+
+st.sidebar.markdown("<hr style='border-color: #1F2026;'>", unsafe_allow_html=True)
+
+# 3. إعدادات التواريخ والبيانات (مشتركة بين الصفحتين لسرعة الأداء)
+st.sidebar.markdown("<h4 style='color: #E2E8F0;'>نطاق البيانات الافتراضي</h4>", unsafe_allow_html=True)
+today = datetime.now().date()
+start_date = st.sidebar.date_input("تاريخ البدء", today - timedelta(days=10))
+end_date = st.sidebar.date_input("تاريخ الانتهاء", today)
+
+if (end_date - start_date).days > 31:
+    st.sidebar.error("الحد الأقصى للنطاق الزمني هو شهر واحد")
+    st.stop()
+elif start_date >= end_date:
+    st.sidebar.error("تاريخ البدء يجب أن يكون قبل تاريخ الانتهاء")
+    st.stop()
+
+# رموز الأسهم السعودية والشركات المتاحة
+SAUDI_TICKERS_RAW = [
+    '1120', '1150', '1180', '2222', '1155', '2010', '7010', '1060', '2310', '1182',
+    '7020', '4030', '4190', '2120', '4260', '2050', '2280', '1810', '4003', '4013',
+    '2290', '4070', '1301', '1211', '1010', '1080', '1020', '1030', '1201', '2020',
+    '2330', '2350', '2381', '3001', '3020', '3030', '4001', '4002', '4160', '4250',
+    '6001', '7030', '7040', '8010', '8110', '8120', '8210', '8310', '2080', '4040'
+]
+TICKERS = [f"{t}.SR" for t in SAUDI_TICKERS_RAW]
+
+COMPANY_NAMES = {
+    '1120.SR': 'مصرف الراجحي', '1150.SR': 'مصرف الإنماء', '1180.SR': 'البنك الأهلي', 
+    '2222.SR': 'أرامكو السعودية', '7010.SR': 'STC', '2010.SR': 'سابك',
+    '1155.SR': 'البنك السعودي للاستثمار', '1060.SR': 'بنك ساب', '7020.SR': 'موبايلي',
+    '4030.SR': 'البحري', '1211.SR': 'معادن', '1010.SR': 'بنك الرياض'
+}
+
+@st.cache_data(ttl=3600)
+def fetch_saudi_data(tickers, start, end):
+    fetch_start = start - timedelta(days=45)  # نطاق خلفي إضافي لحساب المتوسطات بسلاسة
+    adj_end = end + timedelta(days=1)
+    data = yf.download(tickers, start=fetch_start, end=adj_end, group_by='ticker')
+    return data
+
+with st.spinner('جاري تحميل وتحليل بيانات تداول السوق...'):
+    raw_data = fetch_saudi_data(TICKERS, start_date, end_date)
+
+if raw_data.empty or raw_data.dropna(how='all').empty:
+    st.warning("لا توجد بيانات متاحة لهذه الفترة (يرجى التأكد من اختيار أيام عمل السوق)")
+    st.stop()
+
+# استخراج أيام التداول الفعلية المتاحة
+try:
+    if isinstance(raw_data.columns, pd.MultiIndex):
+        all_trading_days = raw_data.index
+        mask = (all_trading_days >= pd.to_datetime(start_date)) & (all_trading_days <= pd.to_datetime(end_date))
+        target_days = all_trading_days[mask].strftime('%Y-%m-%d').unique()
+    else:
+        st.error("فشل في قراءة هيكل البيانات")
+        st.stop()
+except Exception:
+    st.error("حدث خطأ أثناء معالجة التواريخ")
+    st.stop()
+
+if len(target_days) == 0:
+    st.warning("لا توجد أيام تداول فعلية في النطاق المحدد")
+    st.stop()
+
+
+# ------------------ الصفحة الأولى: رصد الزخم اليومي ------------------
+if page == "رصد الزخم اليومي":
+    st.title("Tadawul Momentum Terminal")
+    st.markdown("<p style='color: #94A3B8; margin-top: -15px; font-size: 1rem;'>منصة رصد حركة الزخم وتدفقات السيولة اليومية في السوق المالية السعودية</p>", unsafe_allow_html=True)
+    
+    st.sidebar.markdown("<hr style='border-color: #1F2026;'>", unsafe_allow_html=True)
+    st.sidebar.markdown("<h4 style='color: #E2E8F0;'>خيارات العرض للزخم</h4>", unsafe_allow_html=True)
+    display_all_days = st.sidebar.checkbox("عرض جميع الأيام بالتتالي", value=True)
+    layout_side_by_side = st.sidebar.checkbox("عرض الجداول جنبا إلى جنب", value=True)
+
+    if display_all_days:
+        days_to_render = list(target_days)
+        days_to_render.sort(reverse=True)
+    else:
+        selected_day_str = st.selectbox("اختر يوم التداول للتصفية:", sorted(list(target_days), reverse=True))
+        days_to_render = [selected_day_str]
+
+    # حساب تكرار الأسهم عبر النطاق المحدد للتلوين
+    global_gainer_counts = {}
+    global_volume_counts = {}
+
+    for day_str in target_days:
+        current_day = pd.to_datetime(day_str)
+        day_gainers = []
+        day_vols = []
+        for ticker in TICKERS:
+            try:
+                if ticker in raw_data.columns.levels[0]:
+                    t_data = raw_data[ticker]
+                    if current_day in t_data.index and not pd.isna(t_data.loc[current_day, 'Close']):
+                        close = t_data.loc[current_day, 'Close']
+                        vol = t_data.loc[current_day, 'Volume']
+                        if vol > 0:
+                            idx = t_data.index.get_loc(current_day)
+                            pct = ((close - t_data.iloc[idx-1]['Close'])/t_data.iloc[idx-1]['Close'])*100 if idx > 0 else 0
+                            day_gainers.append((ticker.replace(".SR", ""), pct))
+                            day_vols.append((ticker.replace(".SR", ""), vol))
+            except:
+                continue
+                
+        valid_gainers = [g for g in day_gainers if g[1] > 0]
+        sorted_gainers = sorted(valid_gainers, key=lambda x: x[1], reverse=True)[:10]
+        day_gainers_filtered = [x[0] for x in sorted_gainers]
+        
+        sorted_vols = sorted(day_vols, key=lambda x: x[1], reverse=True)[:10]
+        day_vols_filtered = [x[0] for x in sorted_vols]
+        
+        for g in day_gainers_filtered:
+            global_gainer_counts[g] = global_gainer_counts.get(g, 0) + 1
+        for v in day_vols_filtered:
+            global_volume_counts[v] = global_volume_counts.get(v, 0) + 1
+
+    # دالة تنسيق الألوان للجداول
+    def style_tables(df, is_gainer_table=True, overlapping_set=set()):
+        styled = df.style
+        bg_colors = []
+        for i, row in df.iterrows():
+            ticker = row['رمز السهم']
+            is_overlapping = ticker in overlapping_set
+            
+            if is_overlapping:
+                bg_color = "background-color: #A38450; color: #000000; font-weight: bold;"
+            else:
+                if is_gainer_table:
+                    count = global_gainer_counts.get(ticker, 0)
+                    if count >= 3:
+                        bg_color = "background-color: #0E291C; color: #81C784;"
+                    elif count == 2:
+                        bg_color = "background-color: #173B29; color: #A5D6A7;"
+                    else:
+                        bg_color = "background-color: #1E4631; color: #C8E6C9; opacity: 0.9;"
+                else:
+                    count = global_volume_counts.get(ticker, 0)
+                    if count >= 3:
+                        bg_color = "background-color: #0B2230; color: #4FC3F7;"
+                    elif count == 2:
+                        bg_color = "background-color: #113449; color: #81D4FA;"
+                    else:
+                        bg_color = "background-color: #19455E; color: #B3E5FC; opacity: 0.9;"
+            bg_colors.append(bg_color)
+        return styled.apply(lambda x: bg_colors, subset=['الشركة'])
+
+    # رندرة ومعالجة الأيام المحددة
+    for day_str in days_to_render:
+        current_day = pd.to_datetime(day_str)
+        st.markdown(f"<h2 style='border-bottom: 2px solid #1F2026; padding-bottom: 8px; margin-top: 40px; color: #C5A880;'>يوم التداول: {day_str}</h2>", unsafe_allow_html=True)
+        
+        day_data = []
+        for ticker in TICKERS:
+            try:
+                if ticker in raw_data.columns.levels[0]:
+                    ticker_data = raw_data[ticker]
+                    if current_day in ticker_data.index and not pd.isna(ticker_data.loc[current_day, 'Close']):
+                        current_close = ticker_data.loc[current_day, 'Close']
+                        volume = ticker_data.loc[current_day, 'Volume']
+                        
+                        if volume <= 0 or pd.isna(volume):
+                            continue
+
+                        day_idx = ticker_data.index.get_loc(current_day)
+                        if day_idx > 0:
+                            prev_close = ticker_data.iloc[day_idx - 1]['Close']
+                            pct_change = np.round(((current_close - prev_close) / prev_close) * 100, 2)
+                        else:
+                            pct_change = 0.0
+                        
+                        momentum = np.round(pct_change * np.log1p(volume), 2) if pct_change > 0 else 0.0
+                        ticker_clean = ticker.replace(".SR", "")
+                        company_name = COMPANY_NAMES.get(ticker, f"شركة رمز {ticker_clean}")
+
+                        day_data.append({
+                            'رمز السهم': ticker_clean,
+                            'الشركة': company_name,
+                            'سعر الإغلاق (ريال)': np.round(current_close, 2),
+                            'نسبة التغير %': pct_change,
+                            'الحجم (الكمية)': int(volume),
+                            'مؤشر الزخم': momentum,
+                            'الرمز_الكامل': ticker
+                        })
+            except Exception:
+                continue
+
+        if not day_data:
+            st.info("لا توجد تداولات مسجلة في هذا اليوم")
+            continue
+
+        df_day = pd.DataFrame(day_data)
+        top_gainers = df_day[df_day['نسبة التغير %'] > 0].sort_values(by='نسبة التغير %', ascending=False).head(10).copy()
+        top_volume = df_day.sort_values(by='الحجم (الكمية)', ascending=False).head(10).copy()
+        overlapping_current_day = set(top_gainers['رمز السهم']).intersection(set(top_volume['رمز السهم']))
+
+        gainer_count = len(df_day[df_day['نسبة التغير %'] > 0])
+        total_volume_millions = np.round(df_day['الحجم (الكمية)'].sum() / 1_000_000, 2)
+        hero_momentum_row = df_day.sort_values(by='مؤشر الزخم', ascending=False).iloc[0] if not df_day.empty else None
+        hero_name = hero_momentum_row['الشركة'] if hero_momentum_row is not None else "غير متوفر"
+
+        kpi1, kpi2, kpi3 = st.columns(3)
+        with kpi1:
+            st.markdown(f"<div class='kpi-card'><div class='kpi-label'>الشركات الصاعدة</div><div class='kpi-val' style='color: #81C784;'>{gainer_count}</div></div>", unsafe_allow_html=True)
+        with kpi2:
+            st.markdown(f"<div class='kpi-card'><div class='kpi-label'>حجم التداولات الإجمالي للمجموعة</div><div class='kpi-val' style='color: #4FC3F7;'>{total_volume_millions} M</div></div>", unsafe_allow_html=True)
+        with kpi3:
+            st.markdown(f"<div class='kpi-card'><div class='kpi-label'>السهم الأعلى زخماً اليوم</div><div class='kpi-val' style='color: #A38450;'>{hero_name}</div></div>", unsafe_allow_html=True)
+
+        st.markdown("<div style='margin-bottom: 20px;'></div>", unsafe_allow_html=True)
+
+        styled_gainers = style_tables(top_gainers[['رمز السهم', 'الشركة', 'سعر الإغلاق (ريال)', 'نسبة التغير %']], is_gainer_table=True, overlapping_set=overlapping_current_day)
+        styled_volume = style_tables(top_volume[['رمز السهم', 'الشركة', 'سعر الإغلاق (ريال)', 'الحجم (الكمية)']], is_gainer_table=False, overlapping_set=overlapping_current_day)
+
+        if layout_side_by_side:
+            col1, col2 = st.columns(2)
+            with col1:
+                st.markdown("<p style='font-weight: 600; color: #81C784; margin-bottom: 5px; font-size: 0.95rem;'>أعلى 10 أسهم صعوداً</p>", unsafe_allow_html=True)
+                st.dataframe(styled_gainers, use_container_width=True, hide_index=True)
+            with col2:
+                st.markdown("<p style='font-weight: 600; color: #4FC3F7; margin-bottom: 5px; font-size: 0.95rem;'>الأكثر تداولاً من حيث حجم الكمية</p>", unsafe_allow_html=True)
+                st.dataframe(styled_volume, use_container_width=True, hide_index=True)
+        else:
+            st.markdown("<p style='font-weight: 600; color: #81C784; margin-bottom: 5px;'>أعلى 10 أسهم صعوداً</p>", unsafe_allow_html=True)
+            st.dataframe(styled_gainers, use_container_width=True, hide_index=True)
+            st.markdown("<p style='font-weight: 600; color: #4FC3F7; margin-bottom: 5px;'>الأكثر تداولاً من حيث حجم الكمية</p>", unsafe_allow_html=True)
+            st.dataframe(styled_volume, use_container_width=True, hide_index=True)
+
+        st.markdown("<p style='font-weight: 600; color: #A38450; margin-top: 25px; margin-bottom: 5px;'>الأسهم الأعلى في مستويات الزخم</p>", unsafe_allow_html=True)
+        top_momentum = df_day.sort_values(by='مؤشر الزخم', ascending=False).head(10).copy()
+        if not top_momentum.empty:
+            styled_momentum = style_tables(top_momentum[['رمز السهم', 'الشركة', 'سعر الإغلاق (ريال)', 'نسبة التغير %', 'الحجم (الكمية)', 'مؤشر الزخم']], is_gainer_table=True, overlapping_set=overlapping_current_day)
+            st.dataframe(styled_momentum, use_container_width=True, hide_index=True)
+        st.markdown("<hr style='border-color: #1F2026;'>", unsafe_allow_html=True)
+
+
+# ------------------ الصفحة الثانية: التحليل الفني للشركات ------------------
+elif page == "التحليل الفني للشركات":
+    st.title("Interactive Analysis Dashboard")
+    st.markdown("<p style='color: #94A3B8; margin-top: -15px; font-size: 1rem;'>الداشبورد المالي والتحليل التاريخي الخاص للشركات المدرجة بسوق تداول</p>", unsafe_allow_html=True)
+
+    # وضع اختيار الشركة في أعلى الصفحة الثانية لزيادة سلاسة الاستخدام
+    ticker_options = {}
+    for ticker in TICKERS:
+        ticker_clean = ticker.replace(".SR", "")
+        company_name = COMPANY_NAMES.get(ticker, f"شركة رمز {ticker_clean}")
+        ticker_options[company_name] = ticker
+
+    selected_company = st.selectbox("اختر السهم لتشريحه وتحليله بشكل مستقل:", list(ticker_options.keys()))
+    selected_ticker_full = ticker_options[selected_company]
+
+    st.markdown(f"<h2 style='color: #C5A880; margin-top: 20px;'>لوحة تحليل أداء سهم: {selected_company} ({selected_ticker_full.replace('.SR','')})</h2>", unsafe_allow_html=True)
+
+    # اختيار المدة المطلوبة للتحليل التفاعلي
+    period_label = st.radio(
+        "اختر الفترة الزمنية للتحليل التاريخي والرسوم البيانية:",
+        ["يوم", "يومين", "ثلاث ايام", "اسبوع", "اسبوعين", "شهر"],
+        horizontal=True
+    )
+
+    period_days_map = {
+        "يوم": 1,
+        "يومين": 2,
+        "ثلاث ايام": 3,
+        "اسبوع": 7,
+        "اسبوعين": 14,
+        "شهر": 30
+    }
+    lookback_days = period_days_map[period_label]
+
+    if selected_ticker_full in raw_data.columns.levels[0]:
+        stock_df = raw_data[selected_ticker_full].dropna(subset=['Close', 'Volume']).copy()
+        
+        # فلترة السلسلة الزمنية لتشمل فقط فترة التحليل المحددة إلى نهاية تاريخ اليوم
+        stock_filtered = stock_df[stock_df.index <= pd.to_datetime(end_date)].tail(lookback_days).copy()
+        
+        if stock_filtered.empty:
+            st.warning("لا توجد بيانات كافية للفترة الزمنية المحددة في نطاق التاريخ الحالي.")
+        else:
+            # حساب الإحصائيات والمتوسطات
+            avg_price = np.round(stock_filtered['Close'].mean(), 2)
+            avg_volume = np.round(stock_filtered['Volume'].mean(), 2)
+            
+            # حساب التغير في السعر خلال الفترة
+            first_price = stock_filtered['Close'].iloc[0]
+            last_price = stock_filtered['Close'].iloc[-1]
+            price_change_value = np.round(last_price - first_price, 2)
+            price_change_pct = np.round(((last_price - first_price) / first_price) * 100, 2)
+            
+            # إجمالي التداول والسيولة (القيمة التقديرية = السعر * الكمية)
+            total_volume = int(stock_filtered['Volume'].sum())
+            liquidity_est = np.round((stock_filtered['Close'] * stock_filtered['Volume']).sum(), 2)
+            
+            change_color = "#81C784" if price_change_value >= 0 else "#E57373"
+            change_sign = "+" if price_change_value >= 0 else ""
+
+            # عرض قسم الإحصائيات (KPIs) للفترة المحددة
+            sc1, sc2, sc3, sc4 = st.columns(4)
+            with sc1:
+                st.markdown(f"""
+                    <div class='kpi-card'>
+                        <div class='kpi-label'>مقدار الارتفاع / الانخفاض</div>
+                        <div class='kpi-val' style='color: {change_color};'>{change_sign}{price_change_value} ريال ({change_sign}{price_change_pct}%)</div>
+                    </div>
+                """, unsafe_allow_html=True)
+            with sc2:
+                st.markdown(f"""
+                    <div class='kpi-card'>
+                        <div class='kpi-label'>التداول الإجمالي (الكمية)</div>
+                        <div class='kpi-val' style='color: #4FC3F7;'>{total_volume:,} سهم</div>
+                    </div>
+                """, unsafe_allow_html=True)
+            with sc3:
+                st.markdown(f"""
+                    <div class='kpi-card'>
+                        <div class='kpi-label'>السيولة النقدية المتداولة</div>
+                        <div class='kpi-val' style='color: #A38450;'>{(liquidity_est / 1_000_000):.2f} مليون ريال</div>
+                    </div>
+                """, unsafe_allow_html=True)
+            with sc4:
+                st.markdown(f"""
+                    <div class='kpi-card'>
+                        <div class='kpi-label'>متوسط السعر / الكمية بالفترة</div>
+                        <div class='kpi-val' style='color: #FFFFFF; font-size:16px;'>سعر: {avg_price} ريال <br> حجم: {avg_volume:,.0f}</div>
+                    </div>
+                """, unsafe_allow_html=True)
+
+            st.markdown("<div style='margin-bottom: 20px;'></div>", unsafe_allow_html=True)
+
+            # إنشاء الرسم البياني الاحترافي ثنائي المحور
+            fig = make_subplots(specs=[[{"secondary_y": True}]])
+            
+            # رسم خط السعر
+            fig.add_trace(
+                fgo.Scatter(
+                    x=stock_filtered.index.strftime('%Y-%m-%d'),
+                    y=stock_filtered['Close'],
+                    name="السعر اليومي (ريال)",
+                    line=dict(color="#A38450", width=3),
+                ),
+                secondary_y=False,
+            )
+            
+            # رسم متوسط السعر كخط متقطع
+            fig.add_trace(
+                fgo.Scatter(
+                    x=stock_filtered.index.strftime('%Y-%m-%d'),
+                    y=[avg_price] * len(stock_filtered),
+                    name="متوسط السعر بالفترة",
+                    line=dict(color="#E2E8F0", width=1.5, dash="dash"),
+                ),
+                secondary_y=False,
+            )
+            
+            # رسم أعمدة الحجم (Volume)
+            fig.add_trace(
+                fgo.Bar(
+                    x=stock_filtered.index.strftime('%Y-%m-%d'),
+                    y=stock_filtered['Volume'],
+                    name="حجم التداول",
+                    marker_color="#19455E",
+                    opacity=0.6,
+                ),
+                secondary_y=True,
+            )
+
+            fig.update_layout(
+                title_text=f"حركة السعر التاريخية مقابل أحجام التداول للفترة المحددة ({period_label})",
+                title_font_color="#FFFFFF",
+                template="plotly_dark",
+                paper_bgcolor="#111217",
+                plot_bgcolor="#111217",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                margin=dict(l=20, r=20, t=50, b=20),
+                height=450,
+            )
+            
+            fig.update_xaxes(title_text="التاريخ", showgrid=False)
+            fig.update_yaxes(title_text="سعر السهم (ريال)", secondary_y=False, showgrid=True, gridcolor="#1F2026")
+            fig.update_yaxes(title_text="الحجم (الكمية)", secondary_y=True, showgrid=False)
+            
+            st.plotly_chart(fig, use_container_width=True)
+
+            # عرض بيانات الورقة المالية الأساسية بالأسفل
+            st.markdown("<h4 style='color: #FFFFFF; margin-top: 25px;'>بيانات الورقة المالية الحالية</h4>", unsafe_allow_html=True)
+            
+            latest_row = stock_filtered.iloc[-1]
+            open_price = np.round(latest_row['Open'], 2)
+            high_price = np.round(latest_row['High'], 2)
+            low_price = np.round(latest_row['Low'], 2)
+            close_price = np.round(latest_row['Close'], 2)
+            
+            if len(stock_df) > len(stock_filtered):
+                prev_idx = stock_df.index.get_loc(stock_filtered.index[0]) - 1
+                prev_close_val = np.round(stock_df['Close'].iloc[prev_idx], 2) if prev_idx >= 0 else "غير متوفر"
+            else:
+                prev_close_val = "غير متوفر"
+
+            specs_data = {
+                "المؤشر المالي للورقة المالية": ["سعر الافتتاح اليومي", "أعلى سعر مسجل بالفترة", "أدنى سعر مسجل بالفترة", "آخر سعر إغلاق", "الإغلاق السابق للفترة"],
+                "القيمة بالريال السعودي": [open_price, high_price, low_price, close_price, prev_close_val]
+            }
+            specs_df = pd.DataFrame(specs_data)
+            st.table(specs_df)
+    else:
+        st.error("رمز السهم المختار غير متوفر في قاعدة البيانات الحالية.")
