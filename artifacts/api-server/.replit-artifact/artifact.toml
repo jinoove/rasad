@@ -10,30 +10,4 @@ name = "Tadawul Dashboard"
 paths = ["/"]
 
 [services.development]
-run = "streamlit run /home/runner/workspace/artifacts/tadawul-dashboard/app.py --server.port 5000 --server.address 0.0.0.0 --server.headless true"
-
-[[services]]
-localPort = 8080
-name = "API Server"
-paths = ["/api"]
-
-[services.development]
-run = "pnpm --filter @workspace/api-server run dev"
-
-[services.production]
-
-[services.production.build]
-args = ["pnpm", "--filter", "@workspace/api-server", "run", "build"]
-
-[services.production.build.env]
-NODE_ENV = "production"
-
-[services.production.run]
-args = ["node", "--enable-source-maps", "artifacts/api-server/dist/index.mjs"]
-
-[services.production.run.env]
-PORT = "8080"
-NODE_ENV = "production"
-
-[services.production.health.startup]
-path = "/api/healthz"
+run = "cd /home/runner/workspace/artifacts/tadawul-dashboard && python3 main.py"
