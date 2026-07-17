@@ -2,386 +2,521 @@ import React, { useState } from 'react';
 import {
   View,
   Text,
-  StyleSheet,
   FlatList,
-  TouchableOpacity,
-  Platform,
+  StyleSheet,
   ActivityIndicator,
+  TouchableOpacity,
   RefreshControl,
+  Platform,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
-import { Feather } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
-import { StockRow } from '@/components/StockRow';
-import { fetchMomentum, parsePlotlyTable } from '@/lib/api';
-import type { DayData } from '@/lib/api';
 
-// ─── Constants ─────────────────────────────────────────────────────────────────
+const BASE_DOMAIN = process.env.EXPO_PUBLIC_DOMAIN ?? '';
 
-const PERIODS = [
-  { label: 'أسبوع',    days: 7  },
-  { label: 'أسبوعان',  days: 14 },
-  { label: 'شهر',     days: 30 },
-] as const;
+// ── Types ─────────────────────────────────────────────────────────────────────
 
-const SECTIONS = [
-  { key: 'gainers' as const,  label: 'الصاعدة' },
-  { key: 'volume'  as const,  label: 'الحجم'    },
-  { key: 'momentum' as const, label: 'الزخم'    },
-];
-
-type SectionKey = 'gainers' | 'volume' | 'momentum';
-
-// ─── Helpers ───────────────────────────────────────────────────────────────────
-
-function getDateRange(days: number): { start: string; end: string } {
-  const end   = new Date();
-  const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000);
-  const fmt   = (d: Date) => d.toISOString().slice(0, 10);
-  return { start: fmt(start), end: fmt(end) };
+interface StockItem {
+  ticker: string;
+  company: string;
+  price: string;
+  change: string;
 }
 
-function getTableForSection(day: DayData, section: SectionKey): string {
-  if (section === 'gainers')  return day.gainers_table;
-  if (section === 'volume')   return day.volume_table;
-  return day.momentum_table;
+interface VolumeItem {
+  ticker: string;
+  company: string;
+  price: string;
+  volume: string;
 }
 
-// ─── Component ─────────────────────────────────────────────────────────────────
+interface MomentumKPI {
+  gainer_count: number;
+  loser_count: number;
+  total_vol_m: string;
+  hero_name: string;
+  avg_pct: string;
+}
+
+interface DayData {
+  date: string;
+  empty: boolean;
+  kpi?: MomentumKPI;
+  gainers_table?: string;
+  losers_table?: string;
+  volume_table?: string;
+}
+
+// ── Plotly JSON parsers ────────────────────────────────────────────────────────
+
+function parsePlotlyStocks(json: string | undefined): StockItem[] {
+  if (!json) return [];
+  try {
+    const fig = JSON.parse(json);
+    const cells: string[][] = fig.data[0].cells.values;
+    const [tickers, companies, prices, changes] = cells;
+    return tickers.map((t: string, i: number) => ({
+      ticker: t,
+      company: companies[i] ?? '',
+      price: prices[i] ?? '',
+      change: changes[i] ?? '',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function parsePlotlyVolume(json: string | undefined): VolumeItem[] {
+  if (!json) return [];
+  try {
+    const fig = JSON.parse(json);
+    const cells: string[][] = fig.data[0].cells.values;
+    const [tickers, companies, prices, volumes] = cells;
+    return tickers.map((t: string, i: number) => ({
+      ticker: t,
+      company: companies[i] ?? '',
+      price: prices[i] ?? '',
+      volume: volumes[i] ?? '',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+// ── API fetcher ────────────────────────────────────────────────────────────────
+
+async function fetchMomentum(): Promise<DayData[]> {
+  const today = new Date();
+  const end = today.toISOString().split('T')[0];
+  const startD = new Date(today);
+  startD.setDate(startD.getDate() - 5);
+  const start = startD.toISOString().split('T')[0];
+
+  const url = BASE_DOMAIN
+    ? `https://${BASE_DOMAIN}/api/momentum?start=${start}&end=${end}`
+    : `/api/momentum?start=${start}&end=${end}`;
+
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('فشل في جلب البيانات');
+  const json = await res.json();
+  if (json.error) throw new Error(json.error);
+  return json.days as DayData[];
+}
+
+// ── Sub-components ─────────────────────────────────────────────────────────────
+
+function KpiCard({ label, value, color }: { label: string; value: string; color?: string }) {
+  const colors = useColors();
+  return (
+    <View style={[kpiStyles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <Text style={[kpiStyles.value, { color: color ?? colors.primary }]}>{value}</Text>
+      <Text style={[kpiStyles.label, { color: colors.mutedForeground }]}>{label}</Text>
+    </View>
+  );
+}
+
+const kpiStyles = StyleSheet.create({
+  card: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  value: {
+    fontSize: 15,
+    fontFamily: 'Inter_700Bold',
+  },
+  label: {
+    fontSize: 9,
+    fontFamily: 'Inter_500Medium',
+    textAlign: 'center',
+  },
+});
+
+function SectionHeader({ title, color }: { title: string; color: string }) {
+  const colors = useColors();
+  return (
+    <View style={[secStyles.header, { borderLeftColor: color }]}>
+      <Text style={[secStyles.title, { color: colors.foreground }]}>{title}</Text>
+    </View>
+  );
+}
+
+const secStyles = StyleSheet.create({
+  header: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderLeftWidth: 2,
+    marginBottom: 4,
+  },
+  title: {
+    fontSize: 13,
+    fontFamily: 'Inter_600SemiBold',
+  },
+});
+
+function GainerRow({ item }: { item: StockItem }) {
+  const colors = useColors();
+  const isNeg = item.change.startsWith('-');
+  const changeColor = isNeg ? colors.red : colors.green;
+  return (
+    <View style={[rowStyles.row, { borderColor: colors.border }]}>
+      <View style={rowStyles.left}>
+        <Text style={[rowStyles.ticker, { color: colors.primary }]}>{item.ticker}</Text>
+        <Text style={[rowStyles.company, { color: colors.mutedForeground }]} numberOfLines={1}>
+          {item.company}
+        </Text>
+      </View>
+      <View style={rowStyles.right}>
+        <Text style={[rowStyles.price, { color: colors.foreground }]}>{item.price}</Text>
+        <Text style={[rowStyles.change, { color: changeColor }]}>{item.change}</Text>
+      </View>
+    </View>
+  );
+}
+
+function VolumeRow({ item }: { item: VolumeItem }) {
+  const colors = useColors();
+  return (
+    <View style={[rowStyles.row, { borderColor: colors.border }]}>
+      <View style={rowStyles.left}>
+        <Text style={[rowStyles.ticker, { color: colors.blue }]}>{item.ticker}</Text>
+        <Text style={[rowStyles.company, { color: colors.mutedForeground }]} numberOfLines={1}>
+          {item.company}
+        </Text>
+      </View>
+      <View style={rowStyles.right}>
+        <Text style={[rowStyles.price, { color: colors.foreground }]}>{item.price}</Text>
+        <Text style={[rowStyles.change, { color: colors.blue }]}>{item.volume}</Text>
+      </View>
+    </View>
+  );
+}
+
+const rowStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderBottomWidth: 1,
+  },
+  left: { flex: 1, gap: 1 },
+  right: { alignItems: 'flex-end', gap: 2 },
+  ticker: { fontSize: 13, fontFamily: 'Inter_700Bold' },
+  company: { fontSize: 11, fontFamily: 'Inter_400Regular' },
+  price: { fontSize: 13, fontFamily: 'Inter_600SemiBold' },
+  change: { fontSize: 11, fontFamily: 'Inter_500Medium' },
+});
+
+// ── Day selector ───────────────────────────────────────────────────────────────
+
+function DayButton({
+  date,
+  active,
+  onPress,
+}: {
+  date: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  const colors = useColors();
+  const label = date.slice(5); // "MM-DD"
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      style={[
+        dayStyles.btn,
+        {
+          backgroundColor: active ? colors.primary : colors.card,
+          borderColor: active ? colors.primary : colors.border,
+        },
+      ]}
+    >
+      <Text
+        style={[
+          dayStyles.label,
+          { color: active ? colors.primaryForeground : colors.mutedForeground },
+        ]}
+      >
+        {label}
+      </Text>
+    </TouchableOpacity>
+  );
+}
+
+const dayStyles = StyleSheet.create({
+  btn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 4,
+    borderWidth: 1,
+  },
+  label: { fontSize: 11, fontFamily: 'Inter_600SemiBold' },
+});
+
+// ── Main Screen ────────────────────────────────────────────────────────────────
 
 export default function MomentumScreen() {
-  const c      = useColors();
+  const colors = useColors();
   const insets = useSafeAreaInsets();
+  const [selectedDay, setSelectedDay] = useState(0);
 
-  const [period,  setPeriod]  = useState<7 | 14 | 30>(7);
-  const [section, setSection] = useState<SectionKey>('gainers');
-  const [dayIdx,  setDayIdx]  = useState(0); // 0 = most recent
-
-  const { start, end } = getDateRange(period);
-
-  const { data, isLoading, error, refetch, isRefetching } = useQuery({
-    queryKey: ['momentum', start, end],
-    queryFn:  () => fetchMomentum(start, end),
+  const { data, isLoading, isError, refetch, isFetching } = useQuery({
+    queryKey: ['momentum'],
+    queryFn: fetchMomentum,
     staleTime: 5 * 60 * 1000,
-    retry: 1,
   });
 
-  const days   = data?.days ?? [];
-  // Days come oldest-first; reverse for display so index 0 = most recent
-  const revDays   = [...days].reverse();
-  const activeDay = revDays[dayIdx];
-
-  // Aggregate KPIs across all days
-  const totalGainers = days.reduce((s, d) => s + (d.gainer_count ?? 0), 0);
-  const totalLosers  = days.reduce((s, d) => s + (d.loser_count  ?? 0), 0);
-  const avgPct       = days.length
-    ? days.reduce((s, d) => s + (d.avg_pct ?? 0), 0) / days.length
-    : 0;
-  const totalVol = days.reduce((s, d) => s + (d.total_vol_m ?? 0), 0);
-
-  const rows = activeDay
-    ? parsePlotlyTable(getTableForSection(activeDay, section))
-    : [];
+  const days = data?.filter((d) => !d.empty) ?? [];
+  const day = days[selectedDay];
+  const gainers = parsePlotlyStocks(day?.gainers_table);
+  const losers = parsePlotlyStocks(day?.losers_table);
+  const volume = parsePlotlyVolume(day?.volume_table);
 
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
 
-  return (
-    <View style={[styles.screen, { backgroundColor: c.background }]}>
-      {/* ── Header ──────────────────────────────────────────────────────── */}
-      <View
-        style={[
-          styles.header,
-          { paddingTop: topPad, borderBottomColor: c.border, backgroundColor: c.card },
-        ]}
-      >
-        {/* Brand + period selector */}
-        <View style={styles.headerTop}>
+  // Build scroll sections
+  interface Section {
+    key: string;
+    render: () => React.ReactElement;
+  }
+
+  const sections: Section[] = [
+    // Header
+    {
+      key: 'header',
+      render: () => (
+        <View style={[styles.headerBar, { paddingTop: topPad + 8, backgroundColor: colors.background }]}>
           <View>
-            <Text style={[styles.brand, { color: c.primary }]}>رصد</Text>
-            <Text style={[styles.brandSub, { color: c.mutedForeground }]}>الزخم اليومي</Text>
+            <Text style={[styles.logoEn, { color: colors.primary }]}>rasad</Text>
+            <Text style={[styles.logoAr, { color: colors.foreground }]}>رصد</Text>
           </View>
-          <View style={{ flex: 1 }} />
-          <View style={styles.periodRow}>
-            {PERIODS.map((p) => {
-              const active = period === p.days;
-              return (
-                <TouchableOpacity
-                  key={p.days}
-                  onPress={() => {
-                    Haptics.selectionAsync();
-                    setPeriod(p.days as 7 | 14 | 30);
-                    setDayIdx(0);
-                  }}
-                  style={[
-                    styles.pill,
-                    { borderColor: active ? c.primary : c.border },
-                    active && { backgroundColor: `${c.primary}18` },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.pillText,
-                      { color: active ? c.primary : c.mutedForeground },
-                    ]}
-                  >
-                    {p.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
+            محطة تداول السوق المالية السعودية
+          </Text>
         </View>
-
-        {/* KPI strip */}
-        {days.length > 0 && (
-          <View style={[styles.kpiStrip, { borderTopColor: c.border }]}>
-            <KPICell label="صاعدة" value={String(totalGainers)} color={c.green} c={c} />
-            <Divider c={c} />
-            <KPICell label="هابطة" value={String(totalLosers)} color={c.destructive} c={c} />
-            <Divider c={c} />
-            <KPICell
-              label="متوسط%"
-              value={`${avgPct >= 0 ? '+' : ''}${avgPct.toFixed(2)}%`}
-              color={avgPct >= 0 ? c.green : c.destructive}
-              c={c}
+      ),
+    },
+    // Day selector
+    {
+      key: 'days',
+      render: () => (
+        <View style={[styles.dayRow]}>
+          {days.map((d, i) => (
+            <DayButton
+              key={d.date}
+              date={d.date}
+              active={i === selectedDay}
+              onPress={() => setSelectedDay(i)}
             />
-            <Divider c={c} />
-            <KPICell label="حجم م.ر.س" value={totalVol.toFixed(1)} color={c.blue} c={c} />
-          </View>
-        )}
-
-        {/* Section tabs + date */}
-        <View style={[styles.tabRow, { borderTopColor: c.border }]}>
-          {SECTIONS.map((s) => {
-            const active = section === s.key;
-            return (
-              <TouchableOpacity
-                key={s.key}
-                onPress={() => { Haptics.selectionAsync(); setSection(s.key); }}
-                style={[
-                  styles.sectionTab,
-                  { borderBottomColor: active ? c.primary : 'transparent' },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.sectionText,
-                    { color: active ? c.primary : c.mutedForeground },
-                  ]}
-                >
-                  {s.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-          {activeDay && (
-            <Text style={[styles.dateChip, { color: c.mutedForeground }]}>
-              {activeDay.date}
-            </Text>
-          )}
+          ))}
         </View>
-      </View>
-
-      {/* ── Day navigator ────────────────────────────────────────────────── */}
-      {revDays.length > 1 && (
+      ),
+    },
+    // KPIs
+    ...(day && day.kpi
+      ? [
+          {
+            key: 'kpi',
+            render: () => (
+              <View style={styles.kpiRow}>
+                <KpiCard
+                  label="رابحون"
+                  value={String(day.kpi!.gainer_count)}
+                  color={colors.green}
+                />
+                <KpiCard
+                  label="خاسرون"
+                  value={String(day.kpi!.loser_count)}
+                  color={colors.red}
+                />
+                <KpiCard
+                  label="حجم (م)"
+                  value={day.kpi!.total_vol_m}
+                  color={colors.blue}
+                />
+                <KpiCard
+                  label="متوسط %"
+                  value={day.kpi!.avg_pct}
+                  color={
+                    day.kpi!.avg_pct.startsWith('-') ? colors.red : colors.green
+                  }
+                />
+              </View>
+            ),
+          },
+        ]
+      : []),
+    // Gainers
+    ...(gainers.length > 0
+      ? [
+          {
+            key: 'gainers-header',
+            render: () => (
+              <SectionHeader title="أبرز الرابحين" color={colors.green} />
+            ),
+          },
+          ...gainers.map((item, i) => ({
+            key: `g-${i}`,
+            render: () => <GainerRow item={item} />,
+          })),
+        ]
+      : []),
+    // Losers
+    ...(losers.length > 0
+      ? [
+          {
+            key: 'losers-header',
+            render: () => (
+              <SectionHeader title="أبرز الخاسرين" color={colors.red} />
+            ),
+          },
+          ...losers.map((item, i) => ({
+            key: `l-${i}`,
+            render: () => <GainerRow item={item} />,
+          })),
+        ]
+      : []),
+    // Volume
+    ...(volume.length > 0
+      ? [
+          {
+            key: 'vol-header',
+            render: () => (
+              <SectionHeader title="أعلى حجم تداول" color={colors.blue} />
+            ),
+          },
+          ...volume.map((item, i) => ({
+            key: `v-${i}`,
+            render: () => <VolumeRow item={item} />,
+          })),
+        ]
+      : []),
+    // Bottom spacer
+    {
+      key: 'spacer',
+      render: () => (
         <View
-          style={[
-            styles.dayNav,
-            { borderBottomColor: c.border, backgroundColor: c.muted },
-          ]}
-        >
-          {revDays.slice(0, 7).map((d, i) => {
-            const active = dayIdx === i;
-            return (
-              <TouchableOpacity
-                key={d.date}
-                onPress={() => { Haptics.selectionAsync(); setDayIdx(i); }}
-                style={[
-                  styles.dayBtn,
-                  { borderBottomColor: active ? c.primary : 'transparent' },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.dayText,
-                    { color: active ? c.primary : c.mutedForeground },
-                  ]}
-                >
-                  {d.date.slice(5)}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      )}
-
-      {/* ── Loading ──────────────────────────────────────────────────────── */}
-      {isLoading && (
-        <View style={styles.center}>
-          <ActivityIndicator color={c.primary} size="large" />
-          <Text style={[styles.hint, { color: c.mutedForeground }]}>
-            جاري تحميل بيانات السوق...
-          </Text>
-        </View>
-      )}
-
-      {/* ── Error ────────────────────────────────────────────────────────── */}
-      {!!error && !isLoading && (
-        <View style={styles.center}>
-          <Feather name="wifi-off" size={36} color={c.mutedForeground} />
-          <Text style={[styles.hint, { color: c.mutedForeground }]}>
-            {(error as Error).message || 'حدث خطأ في الاتصال'}
-          </Text>
-          <TouchableOpacity
-            onPress={() => refetch()}
-            style={[styles.retryBtn, { borderColor: c.border }]}
-          >
-            <Text style={{ color: c.primary, fontSize: 14, fontFamily: 'Inter_500Medium' }}>
-              إعادة المحاولة
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* ── Empty ────────────────────────────────────────────────────────── */}
-      {!isLoading && !error && rows.length === 0 && days.length === 0 && (
-        <View style={styles.center}>
-          <Feather name="inbox" size={36} color={c.mutedForeground} />
-          <Text style={[styles.hint, { color: c.mutedForeground }]}>لا توجد بيانات</Text>
-        </View>
-      )}
-
-      {/* ── List ─────────────────────────────────────────────────────────── */}
-      {!isLoading && !error && rows.length > 0 && (
-        <FlatList
-          data={rows}
-          keyExtractor={(_, i) => i.toString()}
-          renderItem={({ item, index }) => (
-            <StockRow row={item} index={index} tableType={section} />
-          )}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefetching}
-              onRefresh={() => refetch()}
-              tintColor={c.primary}
-              colors={[c.primary]}
-            />
-          }
-          contentContainerStyle={[
-            styles.listContent,
-            Platform.OS === 'web' && { paddingBottom: 34 },
-          ]}
-          showsVerticalScrollIndicator={false}
-          scrollEnabled
+          style={{
+            height: Platform.OS === 'web' ? 34 : insets.bottom + 80,
+          }}
         />
-      )}
-    </View>
-  );
-}
+      ),
+    },
+  ];
 
-// ─── Sub-components ────────────────────────────────────────────────────────────
+  if (isLoading) {
+    return (
+      <View style={[styles.center, { backgroundColor: colors.background }]}>
+        <ActivityIndicator color={colors.primary} size="large" />
+        <Text style={[styles.loadingText, { color: colors.mutedForeground }]}>
+          جارٍ تحميل بيانات السوق…
+        </Text>
+      </View>
+    );
+  }
 
-function KPICell({
-  label,
-  value,
-  color,
-  c,
-}: {
-  label: string;
-  value: string;
-  color: string;
-  c: ReturnType<typeof useColors>;
-}) {
+  if (isError || days.length === 0) {
+    return (
+      <View style={[styles.center, { backgroundColor: colors.background }]}>
+        <Text style={[styles.errorIcon, { color: colors.red }]}>✕</Text>
+        <Text style={[styles.errorText, { color: colors.foreground }]}>
+          تعذّر جلب بيانات السوق
+        </Text>
+        <TouchableOpacity
+          onPress={() => refetch()}
+          style={[styles.retryBtn, { borderColor: colors.border }]}
+        >
+          <Text style={[styles.retryText, { color: colors.primary }]}>إعادة المحاولة</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   return (
-    <View style={styles.kpiCell}>
-      <Text style={[styles.kpiValue, { color }]}>{value}</Text>
-      <Text style={[styles.kpiLabel, { color: c.mutedForeground }]}>{label}</Text>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <FlatList
+        data={sections}
+        keyExtractor={(s) => s.key}
+        renderItem={({ item: section }) => section.render()}
+        showsVerticalScrollIndicator={false}
+        scrollEnabled={!!sections.length}
+        refreshControl={
+          <RefreshControl
+            refreshing={isFetching && !isLoading}
+            onRefresh={() => refetch()}
+            tintColor={colors.primary}
+          />
+        }
+      />
     </View>
   );
 }
-
-function Divider({ c }: { c: ReturnType<typeof useColors> }) {
-  return <View style={[styles.divider, { backgroundColor: c.border }]} />;
-}
-
-// ─── Styles ────────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
-  screen:      { flex: 1 },
-  header:      { borderBottomWidth: StyleSheet.hairlineWidth },
-  headerTop: {
-    flexDirection:     'row',
-    alignItems:        'center',
-    paddingHorizontal: 14,
-    paddingTop:        10,
-    paddingBottom:     8,
-  },
-  brand:    { fontSize: 20, fontFamily: 'Inter_700Bold' },
-  brandSub: { fontSize: 11, fontFamily: 'Inter_400Regular', marginTop: 1 },
-  periodRow: {
-    flexDirection: 'row',
-    gap:           5,
-  },
-  pill: {
-    paddingHorizontal: 10,
-    paddingVertical:    5,
-    borderRadius:       3,
-    borderWidth:        1,
-  },
-  pillText: { fontSize: 11, fontFamily: 'Inter_500Medium' },
-
-  kpiStrip: {
-    flexDirection:     'row',
-    alignItems:        'center',
-    borderTopWidth:    StyleSheet.hairlineWidth,
-    paddingVertical:   10,
-    paddingHorizontal: 8,
-  },
-  kpiCell: {
-    flex:       1,
+  container: { flex: 1 },
+  center: {
+    flex: 1,
     alignItems: 'center',
-    gap:        2,
+    justifyContent: 'center',
+    gap: 12,
   },
-  kpiValue: { fontSize: 14, fontFamily: 'Inter_700Bold' },
-  kpiLabel: { fontSize: 10, fontFamily: 'Inter_400Regular' },
-  divider:  { width: StyleSheet.hairlineWidth, height: 28, marginHorizontal: 4 },
-
-  tabRow: {
-    flexDirection:  'row',
-    alignItems:     'center',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 4,
+  headerBar: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
   },
-  sectionTab: {
-    paddingHorizontal: 14,
-    paddingVertical:   10,
-    borderBottomWidth: 2,
+  logoEn: {
+    fontSize: 22,
+    fontFamily: 'Inter_700Bold',
+    fontStyle: 'italic',
+    letterSpacing: 0.5,
   },
-  sectionText: { fontSize: 13, fontFamily: 'Inter_600SemiBold' },
-  dateChip: {
-    marginLeft:  'auto' as const,
-    marginRight: 10,
-    fontSize:    10,
-    fontFamily:  'Inter_400Regular',
+  logoAr: {
+    fontSize: 14,
+    fontFamily: 'Inter_600SemiBold',
+    marginTop: -2,
   },
-
-  dayNav: {
-    flexDirection:     'row',
-    paddingHorizontal: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  subtitle: {
+    fontSize: 10,
+    fontFamily: 'Inter_400Regular',
+    textAlign: 'right',
+    maxWidth: 160,
   },
-  dayBtn: {
-    paddingHorizontal: 10,
-    paddingVertical:    8,
-    borderBottomWidth:  2,
+  dayRow: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    flexWrap: 'wrap',
   },
-  dayText: { fontSize: 11, fontFamily: 'Inter_500Medium' },
-
-  center:   { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 14 },
-  hint:     { fontSize: 14, fontFamily: 'Inter_400Regular', textAlign: 'center', paddingHorizontal: 30 },
-  retryBtn: { marginTop: 4, paddingHorizontal: 24, paddingVertical: 10, borderWidth: 1, borderRadius: 3 },
-
-  listContent: { paddingBottom: 16 },
+  kpiRow: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+  },
+  loadingText: {
+    fontSize: 13,
+    fontFamily: 'Inter_400Regular',
+    marginTop: 8,
+  },
+  errorIcon: { fontSize: 32, fontFamily: 'Inter_700Bold' },
+  errorText: { fontSize: 15, fontFamily: 'Inter_500Medium' },
+  retryBtn: {
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    marginTop: 4,
+  },
+  retryText: { fontSize: 13, fontFamily: 'Inter_600SemiBold' },
 });

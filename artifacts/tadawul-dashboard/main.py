@@ -268,6 +268,7 @@ async def api_momentum(
 
         df = pd.DataFrame(day_data)
         top_gainers_df  = df[df["pct"] > 0].sort_values("pct", ascending=False).head(10).copy()
+        top_losers_df   = df[df["pct"] < 0].sort_values("pct", ascending=True).head(10).copy()
         top_volume_df   = df.sort_values("vol", ascending=False).head(10).copy()
         top_momentum_df = df.sort_values("momentum", ascending=False).head(10).copy()
 
@@ -290,6 +291,7 @@ async def api_momentum(
                 "avg_pct":      f"{avg_pct:+.2f}",
             },
             "gainers_table":  _build_gainers_table(top_gainers_df, overlap, global_gainer_counts),
+            "losers_table":   _build_losers_table(top_losers_df),
             "volume_table":   _build_volume_table(top_volume_df, overlap, global_volume_counts),
             "momentum_table": _build_momentum_table(top_momentum_df, overlap, global_gainer_counts),
         })
@@ -352,6 +354,26 @@ def _plotly_table_json(headers, columns, bg_cols, text_cols, height=320) -> str:
         height=height,
     )
     return fig.to_json()
+
+
+def _build_losers_table(df: pd.DataFrame) -> str:
+    if df.empty:
+        return ""
+    n = len(df)
+    rows = list(df.iterrows())
+    bg  = [["#2A0B0B" for _, _ in rows]] * 4
+    txt = [[RED for _, _ in rows]] * 4
+    return _plotly_table_json(
+        headers=["الرمز", "الشركة", "الإغلاق (ر.س)", "التغير %"],
+        columns=[
+            df["ticker"].tolist(),
+            df["company"].tolist(),
+            [f"{v:,.2f}" for v in df["close"]],
+            [f"{v:+.2f}%" for v in df["pct"]],
+        ],
+        bg_cols=bg, text_cols=txt,
+        height=max(270, n * 27 + 42),
+    )
 
 
 def _build_gainers_table(df: pd.DataFrame, overlap: set, counts: dict) -> str:

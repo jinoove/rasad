@@ -1,38 +1,55 @@
 /**
- * rasad | رصد — Terminal dark palette.
- * Matches the web app exactly. App is always dark — both keys are identical.
+ * rasad | رصد — financial terminal color palette
+ * Dark-only theme matching the desktop terminal exactly.
  */
 
-const palette = {
-  background:          '#0A0B0E',
-  foreground:          '#C8D3DE',
-  card:                '#121519',
-  cardForeground:      '#C8D3DE',
-  primary:             '#C9A84C',   // gold — brand
-  primaryForeground:   '#0A0B0E',
-  secondary:           '#1B2028',
+const rasadPalette = {
+  // Core surfaces
+  background: '#0A0B0E',
+  foreground: '#C8D3DE',
+  card: '#121519',
+  cardForeground: '#C8D3DE',
+
+  // Primary brand (gold)
+  primary: '#C9A84C',
+  primaryForeground: '#0A0B0E',
+
+  // Secondary surfaces
+  secondary: '#0E1014',
   secondaryForeground: '#C8D3DE',
-  muted:               '#0E1014',
-  mutedForeground:     '#566370',
-  accent:              '#C9A84C',
-  accentForeground:    '#0A0B0E',
-  destructive:         '#EF4444',   // red / down
+
+  // Muted
+  muted: '#0E1014',
+  mutedForeground: '#566370',
+
+  // Accent / border
+  accent: '#1B2028',
+  accentForeground: '#C8D3DE',
+
+  // Destructive
+  destructive: '#EF4444',
   destructiveForeground: '#ffffff',
-  border:              '#1B2028',
-  input:               '#1B2028',
-  // Custom market tokens
-  green:               '#22C55E',   // up / positive
-  blue:                '#3B9EDE',   // volume
-  volBlue:             '#193859',   // volume bar fill
-  // Legacy
-  text:                '#C8D3DE',
-  tint:                '#C9A84C',
+
+  // Borders
+  border: '#1B2028',
+  input: '#1B2028',
+
+  // Legacy aliases
+  text: '#C8D3DE',
+  tint: '#C9A84C',
+
+  // Semantic finance colors
+  gold: '#C9A84C',
+  green: '#22C55E',
+  red: '#EF4444',
+  blue: '#3B9EDE',
+  volBlue: '#193859',
 };
 
 const colors = {
-  light: palette,
-  dark:  palette,
-  radius: 2,
+  light: rasadPalette,
+  dark: rasadPalette,
+  radius: 4,
 };
 
 export default colors;

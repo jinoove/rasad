@@ -19,13 +19,12 @@ function NativeTabLayout() {
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="technical">
         <Icon sf={{ default: 'chart.bar', selected: 'chart.bar.fill' }} />
-        <Label>التحليل</Label>
+        <Label>التحليل الفني</Label>
       </NativeTabs.Trigger>
     </NativeTabs>
   );
 }
 
-// Older iOS / Android / Web
 function ClassicTabLayout() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -70,7 +69,7 @@ function ClassicTabLayout() {
       <Tabs.Screen
         name="technical"
         options={{
-          title: 'التحليل',
+          title: 'التحليل الفني',
           tabBarIcon: ({ color }) =>
             isIOS ? (
               <SymbolView name="chart.bar.fill" tintColor={color} size={22} />
