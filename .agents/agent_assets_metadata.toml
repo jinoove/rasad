@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "WDUDJy8sqQAc_s36EqGhh"
+uri = "file://rasad-code.zip"
+type = "unspecified"
+title = "rasad — ملفات الكود"
