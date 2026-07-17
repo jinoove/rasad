@@ -11,3 +11,9 @@ paths = ["/"]
 
 [services.development]
 run = "cd /home/runner/workspace/artifacts/tadawul-dashboard && python3 main.py"
+
+[services.production]
+run = ["python3", "/home/runner/workspace/artifacts/tadawul-dashboard/main.py"]
+
+[services.env]
+PORT = "5000"
